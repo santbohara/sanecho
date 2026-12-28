@@ -1,0 +1,184 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Field, Icon, Pressable, Segments, TextButton } from "controls.slint";
+
+export enum Outcome { waiting, answered, silent, failed }
+
+export struct LogRow {
+    id: int,
+    time: string,
+    protocol: string,
+    target: string,
+    sent: string,
+    received: string,
+    result: string,
+    outcome: Outcome,
+    // Where the echo is drawn: 0 for 1 ms, 1 for 10 seconds or more.
+    echo: float,
+}
+
+component Trace inherits Rectangle {
+    in property <LogRow> entry;
+    private property <length> track: self.width - 20px;
+
+    Rectangle {
+        x: 8px;
+        height: 2px;
+        width: root.entry.outcome == Outcome.failed ? 0px : root.track;
+        background: Theme.line;
+    }
+
+    if root.entry.outcome == Outcome.answered: Rectangle {
+        x: 8px;
+        height: 2px;
+        width: root.track * root.entry.echo;
+        background: Theme.received;
+    }
+
+    Rectangle {
+        x: 2px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.entry.outcome == Outcome.failed ? Theme.failed : Theme.sent;
+    }
+
+    if root.entry.outcome == Outcome.answered || root.entry.outcome == Outcome.waiting: Image {
+        source: @image-url("icons/echo.svg");
+        colorize: Theme.received;
+        x: 10px + (root.track - 10px)
+            * (root.entry.outcome == Outcome.waiting ? mod(animation-tick() / 1200ms, 1) : root.entry.echo);
+        width: 11px;
+        height: 14px;
+    }
+}
+
+component Cell inherits Text {
+    color: Theme.ink;
+    font-size: Theme.body;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component Row inherits HorizontalLayout {
+    in property <LogRow> entry;
+    in property <bool> heading;
+    private property <color> tone: root.heading ? Theme.muted : Theme.ink;
+
+    padding-left: 12px;
+    padding-right: 16px;
+    spacing: 14px;
+
+    Cell {
+        text: root.heading ? "No." : root.entry.id;
+        color: Theme.muted;
+        width: 40px;
+        horizontal-alignment: right;
+    }
+    Cell { text: root.heading ? "Time" : root.entry.time; color: root.tone; width: 92px; }
+    Cell { text: root.heading ? "Type" : root.entry.protocol; color: root.tone; width: 36px; }
+    Cell { text: root.heading ? "To" : root.entry.target; color: root.tone; horizontal-stretch: 1; min-width: 80px; }
+    Cell {
+        text: root.heading ? "Sent" : root.entry.sent;
+        color: root.heading ? Theme.muted : Theme.sent;
+        width: 64px;
+        horizontal-alignment: right;
+    }
+    if root.heading: Cell { text: "Echo"; color: Theme.muted; width: 150px; }
+    if !root.heading: Trace { entry: root.entry; width: 150px; }
+    Cell {
+        text: root.heading ? "Received" : root.entry.received;
+        color: root.heading ? Theme.muted : Theme.received;
+        width: 64px;
+    }
+    Cell {
+        text: root.heading ? "Result" : root.entry.result;
+        color: root.heading ? Theme.muted : root.entry.outcome == Outcome.failed ? Theme.failed : Theme.ink;
+        width: 96px;
+    }
+}
+
+export component LogPanel inherits Rectangle {
+    in property <[LogRow]> rows;
+    in property <int> total;
+    in property <int> selected;
+    in-out property <string> filter;
+    in-out property <int> filter-protocol;
+    callback select(id: int);
+    callback filter-changed();
+    callback clear();
+
+    public function focus-filter() {
+        filter-field.select();
+    }
+
+    border-radius: 12px;
+    background: Theme.surface;
+    clip: true;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            filter-field := Field {
+                label: "Filter by address or content (Ctrl+F)";
+                text <=> root.filter;
+                horizontal-stretch: 1;
+                edited => { root.filter-changed(); }
+            }
+
+            Segments {
+                options: ["All", "TCP", "UDP", "TLS"];
+                current: root.filter-protocol;
+                selected(index) => {
+                    root.filter-protocol = index;
+                    root.filter-changed();
+                }
+            }
+
+            TextButton {
+                label: "Clear log";
+                hint: "Ctrl+L";
+                enabled: root.total > 0;
+                clicked => { root.clear(); }
+            }
+        }
+
+        Row {
+            heading: true;
+            height: 26px;
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+
+        if root.rows.length == 0: Text {
+            text: root.total == 0
+                ? "Nothing sent yet. Each request is listed here together with its response."
+                : "No request matches the filter.";
+            color: Theme.muted;
+            font-size: Theme.body;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            vertical-stretch: 1;
+        }
+
+        if root.rows.length > 0: ListView {
+            for entry in root.rows: Pressable {
+                label: "Request " + entry.id + ", " + entry.protocol + " " + entry.target + ", " + entry.result;
+                height: 32px;
+                border-radius: 0px;
+                background: entry.id == root.selected ? Theme.raised
+                    : self.has-hover ? Theme.raised.transparentize(0.5) : transparent;
+                clicked => { root.select(entry.id); }
+
+                Row {
+                    entry: entry;
+                }
+            }
+        }
+    }
+}

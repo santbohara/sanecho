@@ -1,0 +1,82 @@
+[package]
+name = "sanecho"
+version = "0.1.0"
+edition = "2024"
+description = "Send, receive and log TCP, UDP and TLS traffic"
+license-file = "LICENSE"
+repository = "https://github.com/santbohara/sanecho"
+publish = false
+
+[dependencies]
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+slint = { version = "1.19.1", default-features = false, features = [
+    "accessibility",
+    "backend-winit",
+    "compat-1-2",
+    "renderer-software",
+    "std",
+] }
+
+[dev-dependencies]
+rcgen = "0.14.12"
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Drawing is optimised for speed, everything else for size.
+[profile.release.package.tiny-skia]
+opt-level = 3
+
+[profile.release.package.i-slint-renderer-software]
+opt-level = 3
+
+# The Wayland and X11 libraries are loaded while running, so packaging tools
+# cannot detect them and they are listed here.
+[package.metadata.deb]
+maintainer = "Sant Bohara <santbohara@users.noreply.github.com>"
+copyright = "2026 Sant Bohara. All rights reserved."
+section = "net"
+priority = "optional"
+depends = """
+libc6 (>= 2.28), libgcc-s1, libfontconfig1, libwayland-client0, libx11-6, \
+libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0"""
+extended-description = "Send, receive and log TCP, UDP and TLS traffic."
+assets = [
+    ["target/release/sanecho", "usr/bin/", "755"],
+    ["packaging/linux/sanecho.desktop", "usr/share/applications/", "644"],
+    ["assets/icons/sanecho-48.png", "usr/share/icons/hicolor/48x48/apps/sanecho.png", "644"],
+    ["assets/icons/sanecho-128.png", "usr/share/icons/hicolor/128x128/apps/sanecho.png", "644"],
+    ["assets/icons/sanecho-256.png", "usr/share/icons/hicolor/256x256/apps/sanecho.png", "644"],
+    ["assets/logo.svg", "usr/share/icons/hicolor/scalable/apps/sanecho.svg", "644"],
+]
+
+[package.metadata.generate-rpm]
+license = "Proprietary"
+assets = [
+    { source = "target/release/sanecho", dest = "/usr/bin/sanecho", mode = "755" },
+    { source = "packaging/linux/sanecho.desktop", dest = "/usr/share/applications/sanecho.desktop", mode = "644" },
+    { source = "assets/icons/sanecho-48.png", dest = "/usr/share/icons/hicolor/48x48/apps/sanecho.png", mode = "644" },
+    { source = "assets/icons/sanecho-128.png", dest = "/usr/share/icons/hicolor/128x128/apps/sanecho.png", mode = "644" },
+    { source = "assets/icons/sanecho-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/sanecho.png", mode = "644" },
+    { source = "assets/logo.svg", dest = "/usr/share/icons/hicolor/scalable/apps/sanecho.svg", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+"libwayland-client.so.0()(64bit)" = "*"
+"libX11.so.6()(64bit)" = "*"
+"libX11-xcb.so.1()(64bit)" = "*"
+"libXcursor.so.1()(64bit)" = "*"
+"libXi.so.6()(64bit)" = "*"
+"libxkbcommon.so.0()(64bit)" = "*"
+"libxkbcommon-x11.so.0()(64bit)" = "*"

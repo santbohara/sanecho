@@ -1,0 +1,157 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, ThemeChoice } from "theme.slint";
+import { Icon, IconButton, Pressable } from "controls.slint";
+
+export struct SessionItem {
+    name: string,
+    protocol: string,
+    target: string,
+}
+
+component SessionRow inherits Pressable {
+    in property <SessionItem> session;
+    in property <bool> open;
+    callback delete();
+
+    label: "Open session " + root.session.name;
+    height: 52px;
+    background: root.open ? Theme.surface : (self.has-hover || delete-button.has-hover) ? Theme.raised : transparent;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 6px;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.session.name;
+                color: Theme.ink;
+                font-size: Theme.body;
+                font-weight: root.open ? 600 : 400;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.session.protocol + "  " + root.session.target;
+                color: Theme.muted;
+                font-size: Theme.small;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            delete-button := IconButton {
+                label: "Delete session " + root.session.name;
+                icon: @image-url("icons/delete.svg");
+                opacity: root.has-hover || self.has-hover || root.open ? 1 : 0;
+                clicked => { root.delete(); }
+            }
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <[SessionItem]> sessions;
+    in property <string> open;
+    callback new();
+    callback open-session(name: string);
+    callback delete-session(name: string);
+    callback about();
+    callback theme-changed();
+
+    width: 232px;
+    background: Theme.sidebar;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            padding-left: 4px;
+            height: 36px;
+
+            Image {
+                source: @image-url("../assets/icons/sanecho-128.png");
+                width: 26px;
+                image-fit: contain;
+                accessible-role: none;
+            }
+
+            Text {
+                text: "Sanecho";
+                color: Theme.ink;
+                font-size: 17px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 4px;
+            height: Theme.control;
+
+            Text {
+                text: "Sessions";
+                color: Theme.muted;
+                font-size: Theme.body;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            IconButton {
+                label: "New session (Ctrl+N)";
+                icon: @image-url("icons/plus.svg");
+                clicked => { root.new(); }
+            }
+        }
+
+        if root.sessions.length == 0: Text {
+            text: "Fill in a request and press Save to keep its details here.";
+            color: Theme.muted;
+            font-size: Theme.body;
+            wrap: word-wrap;
+            vertical-stretch: 1;
+        }
+
+        if root.sessions.length > 0: ListView {
+            for session in root.sessions: SessionRow {
+                session: session;
+                open: session.name == root.open;
+                clicked => { root.open-session(session.name); }
+                delete => { root.delete-session(session.name); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+
+            IconButton {
+                label: Theme.choice == ThemeChoice.light ? "Theme: light"
+                    : Theme.choice == ThemeChoice.dark ? "Theme: dark" : "Theme: same as the system";
+                icon: Theme.choice == ThemeChoice.light ? @image-url("icons/light.svg")
+                    : Theme.choice == ThemeChoice.dark ? @image-url("icons/dark.svg") : @image-url("icons/system.svg");
+                clicked => {
+                    Theme.choice = Theme.choice == ThemeChoice.system ? ThemeChoice.light
+                        : Theme.choice == ThemeChoice.light ? ThemeChoice.dark : ThemeChoice.system;
+                    root.theme-changed();
+                }
+            }
+
+            IconButton {
+                label: "About Sanecho";
+                icon: @image-url("icons/info.svg");
+                clicked => { root.about(); }
+            }
+
+            Rectangle { }
+        }
+    }
+}

@@ -1,0 +1,359 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export component Icon inherits Image {
+    in property <brush> color: Theme.muted;
+
+    width: 16px;
+    height: 16px;
+    colorize: root.color;
+}
+
+export component Pressable inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    out property <bool> has-hover: touch.has-hover;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+
+    border-radius: Theme.radius;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    @children
+}
+
+export component IconButton inherits Pressable {
+    in property <image> icon;
+
+    width: Theme.control;
+    height: Theme.control;
+    background: self.has-hover ? Theme.raised : transparent;
+
+    Icon {
+        source: root.icon;
+        color: root.has-hover ? Theme.ink : Theme.muted;
+    }
+
+    Tooltip {
+        text: @markdown("\{root.label}");
+    }
+}
+
+export component TextButton inherits Pressable {
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <string> hint;
+    private property <color> fill: root.danger ? Theme.danger : root.primary ? Theme.accent : Theme.raised;
+    private property <bool> filled: root.primary || root.danger;
+
+    horizontal-stretch: 0;
+    height: Theme.control;
+    opacity: root.enabled ? 1 : 0.5;
+    background: !self.has-hover ? root.fill
+        : root.filled ? root.fill.darker(12%) : root.fill.mix(Theme.ink, 88%);
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+
+        Text {
+            text: root.label;
+            color: root.filled ? Theme.on-accent : Theme.ink;
+            font-size: Theme.body;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.hint != "": Tooltip {
+        text: @markdown("\{root.hint}");
+    }
+}
+
+export component Segments inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    callback selected(index: int);
+
+    horizontal-stretch: 0;
+    height: Theme.control;
+    border-radius: Theme.radius;
+    background: Theme.raised;
+
+    HorizontalLayout {
+        padding: 3px;
+
+        for option[index] in root.options: Pressable {
+            label: option;
+            accessible-role: tab;
+            accessible-item-selected: root.current == index;
+            border-radius: 6px;
+            background: root.current == index ? Theme.surface : transparent;
+            clicked => { root.selected(index); }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+
+                Text {
+                    text: option;
+                    color: root.current == index ? Theme.ink : Theme.muted;
+                    font-size: Theme.body;
+                    font-weight: root.current == index ? 600 : 400;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+export component CheckBox inherits Pressable {
+    in-out property <bool> checked;
+
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    horizontal-stretch: 0;
+    height: Theme.control;
+    clicked => { root.checked = !root.checked; }
+
+    HorizontalLayout {
+        spacing: 8px;
+        padding-right: 4px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 5px;
+                border-width: root.checked ? 0px : 1.5px;
+                border-color: Theme.muted;
+                background: root.checked ? Theme.accent : transparent;
+
+                if root.checked: Icon {
+                    source: @image-url("icons/check.svg");
+                    color: Theme.on-accent;
+                    width: 14px;
+                    height: 14px;
+                }
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.ink;
+            font-size: Theme.body;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component EditMenu inherits ContextMenuArea {
+    in property <bool> read-only;
+    callback cut();
+    callback copy();
+    callback paste();
+    callback select-all();
+
+    Menu {
+        MenuItem {
+            title: "Cut";
+            enabled: !root.read-only;
+            activated => { root.cut(); }
+        }
+        MenuItem {
+            title: "Copy";
+            activated => { root.copy(); }
+        }
+        MenuItem {
+            title: "Paste";
+            enabled: !root.read-only;
+            activated => { root.paste(); }
+        }
+        MenuItem {
+            title: "Select all";
+            activated => { root.select-all(); }
+        }
+    }
+}
+
+export component Field inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder: root.label;
+    in-out property <string> text <=> input.text;
+    in property <InputType> input-type <=> input.input-type;
+    callback accepted();
+    callback edited();
+
+    public function select() {
+        input.focus();
+        input.select-all();
+    }
+
+    forward-focus: input;
+    height: Theme.control;
+    border-radius: Theme.radius;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.focus : Theme.line;
+    background: Theme.surface;
+
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+
+    EditMenu {
+        cut => { input.cut(); }
+        copy => { input.copy(); }
+        paste => { input.paste(); }
+        select-all => { input.select-all(); }
+
+        area := Rectangle {
+            x: 12px;
+            width: parent.width - 24px;
+            clip: true;
+
+            if input.text == "": Text {
+                x: 0px;
+                width: 100%;
+                height: 100%;
+                text: root.placeholder;
+                color: Theme.muted;
+                font-size: Theme.body;
+                overflow: elide;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+
+            input := TextInput {
+                // Moves the text so that the cursor stays visible.
+                property <length> offset;
+
+                accessible-label: root.label;
+                x: min(0px, max(parent.width - self.width, self.offset));
+                width: max(parent.width, self.preferred-width + 2px);
+                height: 100%;
+                single-line: true;
+                color: Theme.ink;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.on-accent;
+                font-size: Theme.body;
+                vertical-alignment: center;
+                accepted => { root.accepted(); }
+                edited => { root.edited(); }
+                cursor-position-changed(position) => {
+                    if (position.x + self.offset < 0) {
+                        self.offset = -position.x;
+                    } else if (position.x + self.offset > area.width - 2px) {
+                        self.offset = area.width - 2px - position.x;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Editor inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    in property <bool> read-only;
+    in property <bool> wrap: true;
+
+    public function copy-all() {
+        input.select-all();
+        input.copy();
+        input.clear-selection();
+    }
+
+    forward-focus: input;
+    min-height: 60px;
+    border-radius: Theme.radius;
+    border-width: input.has-focus && !root.read-only ? 2px : 1px;
+    border-color: input.has-focus && !root.read-only ? Theme.focus : Theme.line;
+    background: Theme.surface;
+
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+
+    EditMenu {
+        read-only: root.read-only;
+        cut => { input.cut(); }
+        copy => { input.copy(); }
+        paste => { input.paste(); }
+        select-all => { input.select-all(); }
+
+        if input.text == "": Text {
+            x: 14px;
+            y: 12px;
+            width: parent.width - 28px;
+            text: root.placeholder;
+            color: Theme.muted;
+            font-size: Theme.body;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+
+        scroll := ScrollView {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            content-width: root.wrap ? self.visible-width
+                : max(self.visible-width, input.preferred-width + 24px);
+            content-height: max(self.visible-height, input.preferred-height + 20px);
+
+            input := TextInput {
+                accessible-label: root.label;
+                x: 12px;
+                y: 10px;
+                width: scroll.content-width - 24px;
+                height: scroll.content-height - 20px;
+                single-line: false;
+                wrap: root.wrap ? word-wrap : no-wrap;
+                read-only: root.read-only;
+                color: Theme.ink;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.on-accent;
+                font-family: Theme.mono;
+                font-size: Theme.body;
+                cursor-position-changed(position) => {
+                    if (position.y + scroll.content-y < 0) {
+                        scroll.content-y = -position.y;
+                    } else if (position.y + 40px > scroll.visible-height - scroll.content-y) {
+                        scroll.content-y = min(0px, scroll.visible-height - position.y - 40px);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,32 @@
+import "../assets/fonts/SourceCodePro-Regular.otf";
+import { Palette } from "std-widgets.slint";
+
+export enum ThemeChoice { system, light, dark }
+
+// Amber is always what was sent and teal is always what came back.
+export global Theme {
+    in-out property <ThemeChoice> choice;
+    out property <bool> dark: choice == ThemeChoice.dark
+        || (choice == ThemeChoice.system && Palette.color-scheme == ColorScheme.dark);
+
+    out property <color> sidebar: dark ? #1f1e1d : #e8efef;
+    out property <color> canvas: dark ? #262624 : #e8efef;
+    out property <color> surface: dark ? #30302e : #ffffff;
+    out property <color> raised: dark ? #3e3d3a : #e3ecec;
+    out property <color> line: dark ? #484742 : #d0dddd;
+    out property <color> ink: dark ? #faf9f5 : #12303a;
+    out property <color> muted: dark ? #b3b0a6 : #506a73;
+    out property <color> accent: dark ? #bc5938 : #0b7775;
+    out property <color> focus: dark ? #d97757 : #0b7775;
+    out property <color> on-accent: #ffffff;
+    out property <color> received: dark ? #7cc0ae : #0b7775;
+    out property <color> sent: dark ? #e2b25f : #a06400;
+    out property <color> failed: dark ? #f28b82 : #b3372a;
+    out property <color> danger: dark ? #b8433c : #b3372a;
+
+    out property <length> body: 13px;
+    out property <length> small: 12px;
+    out property <length> control: 36px;
+    out property <length> radius: 8px;
+    out property <string> mono: "Source Code Pro";
+}

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sanecho
+GenericName=Network Tester
+Comment=Send, receive and log TCP, UDP and TLS traffic
+Exec=sanecho
+Icon=sanecho
+Terminal=false
+Categories=Network;Development;
+Keywords=TCP;UDP;TLS;socket;packet;server;client;

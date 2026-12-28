@@ -1,0 +1,509 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme, ThemeChoice } from "theme.slint";
+import { CheckBox, Editor, Field, IconButton, Segments, TextButton } from "controls.slint";
+import { SessionItem, Sidebar } from "sidebar.slint";
+import { LogPanel, LogRow, Outcome } from "log.slint";
+
+export { Theme, ThemeChoice, Outcome }
+
+export struct Form {
+    protocol: int,
+    host: string,
+    port: string,
+    payload: string,
+    format: int,
+    wait: string,
+    verify: bool,
+}
+
+export struct Detail {
+    title: string,
+    outcome: Outcome,
+    text: string,
+    note: string,
+}
+
+component Panel inherits Rectangle {
+    // The same width for every panel, whatever it contains.
+    min-width: 370px;
+    preferred-width: 370px;
+    horizontal-stretch: 1;
+    border-radius: 12px;
+    background: Theme.surface;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        @children
+    }
+}
+
+component PanelTitle inherits HorizontalLayout {
+    in property <string> text;
+    in property <color> tone;
+
+    height: Theme.control;
+    spacing: 8px;
+    horizontal-stretch: 1;
+
+    VerticalLayout {
+        alignment: center;
+
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.tone;
+        }
+    }
+
+    Text {
+        text: root.text;
+        color: Theme.ink;
+        font-size: 14px;
+        font-weight: 600;
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+}
+
+component Note inherits Text {
+    color: Theme.muted;
+    font-size: Theme.small;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component Question inherits Rectangle {
+    in property <string> text;
+    in property <string> yes;
+    in property <string> no;
+    in property <bool> danger;
+    callback answered(yes: bool);
+    callback cancelled();
+
+    height: 52px;
+    border-radius: 12px;
+    background: Theme.surface;
+    border-width: 2px;
+    border-color: Theme.sent;
+
+    HorizontalLayout {
+        padding: 8px;
+        padding-left: 16px;
+        spacing: 8px;
+
+        Text {
+            text: root.text;
+            color: Theme.ink;
+            font-size: Theme.body;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        TextButton {
+            label: root.yes;
+            primary: true;
+            danger: root.danger;
+            clicked => { root.answered(true); }
+        }
+
+        if root.no != "": TextButton {
+            label: root.no;
+            clicked => { root.answered(false); }
+        }
+
+        TextButton {
+            label: "Cancel";
+            clicked => { root.cancelled(); }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    in property <string> version;
+    in-out property <Form> form;
+    in-out property <string> session-name;
+    in property <string> open-session;
+    in property <[SessionItem]> sessions;
+    // Errors stay until the next action.
+    in-out property <string> message;
+    in-out property <bool> message-is-error;
+
+    in property <[LogRow]> log;
+    in property <int> log-total;
+    in-out property <string> filter;
+    in-out property <int> filter-protocol;
+    in-out property <int> selected;
+    in property <Detail> detail;
+    in-out property <int> detail-part;
+    in-out property <int> detail-format;
+
+    // The session waiting to be opened while unsaved changes are decided on.
+    in-out property <string> next-session;
+    in-out property <bool> ask-about-changes;
+    in-out property <string> session-to-delete;
+    in-out property <bool> show-about;
+
+    callback send();
+    callback save();
+    callback convert-payload(format: int);
+    callback open(name: string);
+    callback decide-changes(save: bool);
+    callback delete(name: string);
+    callback select-record(id: int);
+    callback reuse();
+    callback refresh-detail();
+    callback refresh-log();
+    callback clear-log();
+    callback theme-changed();
+
+    title: root.open-session == "" ? "Sanecho" : root.open-session + " - Sanecho";
+    icon: @image-url("../assets/icons/sanecho-256.png");
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 1020px;
+    min-height: 600px;
+    background: Theme.canvas;
+    default-font-size: Theme.body;
+
+    forward-focus: shortcuts;
+
+    shortcuts := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape && root.show-about) {
+                root.show-about = false;
+                return accept;
+            }
+            if (!event.modifiers.control || root.show-about) {
+                return reject;
+            }
+            if (event.text == Key.Return) {
+                root.send();
+            } else if (event.text == "s") {
+                root.save();
+            } else if (event.text == "n") {
+                root.open("");
+            } else if (event.text == "l") {
+                root.clear-log();
+            } else if (event.text == "f") {
+                log-panel.focus-filter();
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+
+        HorizontalLayout {
+            Sidebar {
+                sessions: root.sessions;
+                open: root.open-session;
+                new => { root.open(""); }
+                open-session(name) => { root.open(name); }
+                delete-session(name) => { root.session-to-delete = name; }
+                about => { root.show-about = true; }
+                theme-changed => { root.theme-changed(); }
+            }
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 12px;
+
+                if root.ask-about-changes: Question {
+                    text: root.open-session == ""
+                        ? "Keep the details you entered?"
+                        : "Save the changes to " + root.open-session + "?";
+                    yes: "Save";
+                    no: "Discard";
+                    answered(yes) => { root.decide-changes(yes); }
+                    cancelled => { root.ask-about-changes = false; }
+                }
+
+                if root.session-to-delete != "": Question {
+                    text: "Delete the session " + root.session-to-delete + "? This cannot be undone.";
+                    yes: "Delete";
+                    danger: true;
+                    answered => {
+                        root.delete(root.session-to-delete);
+                        root.session-to-delete = "";
+                    }
+                    cancelled => { root.session-to-delete = ""; }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Segments {
+                        options: ["TCP", "UDP", "TLS"];
+                        current: root.form.protocol;
+                        selected(index) => { root.form.protocol = index; }
+                    }
+
+                    Field {
+                        label: "Host name or address";
+                        text <=> root.form.host;
+                        horizontal-stretch: 3;
+                        accepted => { root.send(); }
+                    }
+
+                    Field {
+                        label: "Port";
+                        text <=> root.form.port;
+                        input-type: number;
+                        width: 84px;
+                        accepted => { root.send(); }
+                    }
+
+                    TextButton {
+                        label: "Send";
+                        hint: "Ctrl+Enter";
+                        primary: true;
+                        clicked => { root.send(); }
+                    }
+
+                    Rectangle { width: 8px; }
+
+                    Field {
+                        label: "Session name";
+                        text <=> root.session-name;
+                        horizontal-stretch: 2;
+                        accepted => { root.save(); }
+                    }
+
+                    TextButton {
+                        label: "Save";
+                        hint: "Ctrl+S";
+                        clicked => { root.save(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    vertical-stretch: 1;
+
+                    Panel {
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            PanelTitle {
+                                text: "Request";
+                                tone: Theme.sent;
+                            }
+
+                            Segments {
+                                options: ["ASCII", "Text", "Hex"];
+                                current: root.form.format;
+                                selected(index) => { root.convert-payload(index); }
+                            }
+                        }
+
+                        Editor {
+                            label: "Request content";
+                            placeholder: root.form.format == 2
+                                ? "What to send, such as 48 65 6C 6C 6F."
+                                : "What to send. Write \\r, \\n, \\t or \\x1F for special characters.";
+                            text <=> root.form.payload;
+                            vertical-stretch: 1;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            height: Theme.control;
+
+                            Note { text: "Wait"; }
+
+                            Field {
+                                label: "Milliseconds to wait for a response";
+                                placeholder: "0";
+                                text <=> root.form.wait;
+                                input-type: number;
+                                width: 72px;
+                            }
+
+                            Note {
+                                text: "ms for a response";
+                                horizontal-stretch: 1;
+                            }
+
+                            if root.form.protocol == 2: CheckBox {
+                                label: "Check certificate";
+                                checked <=> root.form.verify;
+                            }
+                        }
+                    }
+
+                    Panel {
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            PanelTitle {
+                                text: root.selected == 0 ? "Response" : root.detail.title;
+                                tone: root.detail.outcome == Outcome.failed ? Theme.failed : Theme.received;
+                            }
+
+                            if root.detail-part != 2: Segments {
+                                options: ["ASCII", "Text", "Hex"];
+                                current: root.detail-format;
+                                selected(index) => {
+                                    root.detail-format = index;
+                                    root.refresh-detail();
+                                }
+                            }
+                        }
+
+                        detail-text := Editor {
+                            label: "Selected request and response";
+                            placeholder: "Press Send, or choose a request in the log, to see its response.";
+                            text: root.detail.text;
+                            read-only: true;
+                            wrap: root.detail-format != 2 || root.detail-part == 2;
+                            vertical-stretch: 1;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            Segments {
+                                options: ["Response", "Sent", "Connection"];
+                                current: root.detail-part;
+                                selected(index) => {
+                                    root.detail-part = index;
+                                    root.refresh-detail();
+                                }
+                            }
+
+                            Note {
+                                text: root.detail.note;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: right;
+                            }
+
+                            if root.selected != 0: IconButton {
+                                label: "Use these request details again";
+                                icon: @image-url("icons/reuse.svg");
+                                clicked => { root.reuse(); }
+                            }
+
+                            if root.selected != 0: IconButton {
+                                label: "Copy";
+                                icon: @image-url("icons/copy.svg");
+                                clicked => { detail-text.copy-all(); }
+                            }
+                        }
+                    }
+                }
+
+                log-panel := LogPanel {
+                    rows: root.log;
+                    total: root.log-total;
+                    selected: root.selected;
+                    filter <=> root.filter;
+                    filter-protocol <=> root.filter-protocol;
+                    vertical-stretch: 1;
+                    select(id) => { root.select-record(id); }
+                    filter-changed => { root.refresh-log(); }
+                    clear => { root.clear-log(); }
+                }
+            }
+        }
+    }
+
+    if root.message != "": VerticalLayout {
+        alignment: end;
+        padding: 28px;
+
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                max-width: 680px;
+                border-radius: Theme.radius;
+                background: root.message-is-error ? Theme.failed : Theme.ink;
+                accessible-role: text;
+                accessible-label: root.message;
+
+                HorizontalLayout {
+                    padding: 11px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+
+                    Text {
+                        text: root.message;
+                        color: Theme.surface;
+                        font-size: Theme.body;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+
+    Timer {
+        interval: 3s;
+        running: root.message != "" && !root.message-is-error;
+        triggered => { root.message = ""; }
+    }
+
+    if root.show-about: Rectangle {
+        background: #00000080;
+
+        TouchArea {
+            clicked => { root.show-about = false; }
+        }
+
+        Rectangle {
+            width: 360px;
+            height: about.preferred-height;
+            border-radius: 16px;
+            background: Theme.surface;
+
+            TouchArea { }
+
+            about := VerticalLayout {
+                padding: 24px;
+                spacing: 10px;
+
+                Image {
+                    source: @image-url("../assets/icons/sanecho-256.png");
+                    height: 72px;
+                    image-fit: contain;
+                }
+
+                Text {
+                    text: "Sanecho " + root.version;
+                    color: Theme.ink;
+                    font-size: 18px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: "Connects only where you tell it to. The log stays in memory and is gone when you close the window.";
+                    color: Theme.muted;
+                    font-size: Theme.body;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+
+                    AboutSlint {
+                        width: 150px;
+                    }
+                }
+
+                TextButton {
+                    label: "Close";
+                    clicked => { root.show-about = false; }
+                }
+            }
+        }
+    }
+}
