@@ -1,11 +1,14 @@
 import { AboutSlint } from "std-widgets.slint";
 import { Theme, ThemeChoice } from "theme.slint";
-import { CheckBox, Editor, Field, IconButton, Segments, TextButton } from "controls.slint";
+import {
+    CardDataButton, CheckBox, Editor, Field, IconButton, Note, PanelTitle, Segments, TextButton
+} from "controls.slint";
 import { SessionItem, Sidebar } from "sidebar.slint";
-import { LogPanel, LogRow, Outcome } from "log.slint";
+import { LogPanel, LogRow, LogView, Outcome } from "log.slint";
+import { Detail, RecordView } from "record.slint";
 import { Iso8583, IsoField, MessageEditor } from "iso8583.slint";
 
-export { Theme, ThemeChoice, Outcome, Iso8583, IsoField }
+export { Theme, ThemeChoice, LogView, Outcome, Iso8583, IsoField }
 
 export struct Form {
     protocol: int,
@@ -21,21 +24,7 @@ export struct Form {
     verify: bool,
 }
 
-export struct Detail {
-    title: string,
-    outcome: Outcome,
-    text: string,
-    note: string,
-    has-card-data: bool,
-}
-
 component Panel inherits Rectangle {
-    // The same size for every panel, whatever it contains.
-    min-width: 430px;
-    preferred-width: 430px;
-    min-height: 230px;
-    preferred-height: 230px;
-    horizontal-stretch: 1;
     border-radius: 12px;
     background: Theme.surface;
 
@@ -47,48 +36,20 @@ component Panel inherits Rectangle {
     }
 }
 
-component PanelTitle inherits HorizontalLayout {
-    in property <string> text;
-    in property <color> tone;
+// Shares the width between the request and the response.
+component Handle inherits TouchArea {
+    callback moved-by(distance: length);
 
-    height: Theme.control;
-    spacing: 8px;
-    horizontal-stretch: 1;
+    width: 12px;
+    mouse-cursor: col-resize;
+    moved => { root.moved-by(self.mouse-x - self.pressed-x); }
 
-    VerticalLayout {
-        alignment: center;
-
-        Rectangle {
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
-            background: root.tone;
-        }
+    Rectangle {
+        width: 4px;
+        height: 40px;
+        border-radius: 2px;
+        background: root.has-hover || root.pressed ? Theme.focus : Theme.muted.transparentize(0.5);
     }
-
-    Text {
-        text: root.text;
-        color: Theme.ink;
-        font-size: 14px;
-        font-weight: 600;
-        overflow: elide;
-        vertical-alignment: center;
-        horizontal-stretch: 1;
-    }
-}
-
-component Note inherits Text {
-    color: Theme.muted;
-    font-size: Theme.small;
-    vertical-alignment: center;
-    overflow: elide;
-}
-
-component CardDataButton inherits IconButton {
-    in-out property <bool> shown;
-
-    label: root.shown ? "Hide card data" : "Show card data";
-    icon: root.shown ? @image-url("icons/hide.svg") : @image-url("icons/show.svg");
 }
 
 component Question inherits Rectangle {
@@ -138,6 +99,55 @@ component Question inherits Rectangle {
     }
 }
 
+component RenameQuestion inherits Rectangle {
+    in property <string> name;
+    callback renamed(new-name: string);
+    callback cancelled();
+
+    height: 52px;
+    border-radius: 12px;
+    background: Theme.surface;
+    border-width: 2px;
+    border-color: Theme.sent;
+
+    init => {
+        input.text = root.name;
+        input.select();
+    }
+
+    HorizontalLayout {
+        padding: 8px;
+        padding-left: 16px;
+        spacing: 8px;
+
+        Text {
+            text: "New name for " + root.name;
+            color: Theme.ink;
+            font-size: Theme.body;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        input := Field {
+            label: "New session name";
+            horizontal-stretch: 2;
+            accepted => { root.renamed(self.text); }
+        }
+
+        TextButton {
+            label: "Rename";
+            primary: true;
+            clicked => { root.renamed(input.text); }
+        }
+
+        TextButton {
+            label: "Cancel";
+            clicked => { root.cancelled(); }
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     in property <string> version;
     in-out property <Form> form;
@@ -160,10 +170,21 @@ export component MainWindow inherits Window {
     in property <Detail> detail;
     in-out property <int> detail-part;
     in-out property <int> detail-format;
+    in-out property <bool> show-record;
+    in property <string> record-title;
+    in property <Detail> record-sent;
+    in property <Detail> record-received;
+
+    // The part of the width that the request takes.
+    in-out property <float> request-share: 0.5;
+    in-out property <LogView> log-size;
 
     in-out property <bool> ask-about-changes;
     in-out property <bool> ask-about-card-data;
     in-out property <string> session-to-delete;
+    in-out property <string> session-to-rename;
+    in property <bool> can-change-menu-entry;
+    in property <bool> has-menu-entry;
     in-out property <bool> show-about;
 
     callback send();
@@ -174,13 +195,18 @@ export component MainWindow inherits Window {
     callback open(name: string);
     callback decide-changes(save: bool);
     callback decide-card-data(keep: bool);
+    callback rename(name: string, new-name: string);
+    callback duplicate(name: string);
     callback delete(name: string);
     callback select-record(id: int);
+    callback view-record(id: int);
     callback reuse();
     callback refresh-detail();
     callback refresh-log();
     callback clear-log();
     callback theme-changed();
+    callback layout-changed();
+    callback change-menu-entry();
 
     title: root.open-session == "" ? "Sanecho" : root.open-session + " - Sanecho";
     icon: @image-url("../assets/icons/sanecho-256.png");
@@ -193,10 +219,33 @@ export component MainWindow inherits Window {
 
     forward-focus: shortcuts;
 
+    // Keyboard shortcuts stop working when the element that has the focus is
+    // removed, so the window takes the focus back.
+    public function take-focus() {
+        shortcuts.focus();
+    }
+
+    changed ask-about-changes => { root.take-focus-unless(self.ask-about-changes); }
+    changed ask-about-card-data => { root.take-focus-unless(self.ask-about-card-data); }
+    changed session-to-delete => { root.take-focus-unless(self.session-to-delete != ""); }
+    changed session-to-rename => { root.take-focus-unless(self.session-to-rename != ""); }
+    changed show-about => { root.take-focus-unless(self.show-about); }
+    changed show-record => { root.take-focus-unless(self.show-record); }
+
+    function take-focus-unless(open: bool) {
+        if (!open) {
+            root.take-focus();
+        }
+    }
+
     shortcuts := FocusScope {
         capture-key-pressed(event) => {
             if (event.text == Key.Escape && root.show-about) {
                 root.show-about = false;
+                return accept;
+            }
+            if (event.text == Key.Escape && root.session-to-rename != "") {
+                root.session-to-rename = "";
                 return accept;
             }
             if (!event.modifiers.control || root.show-about) {
@@ -211,6 +260,9 @@ export component MainWindow inherits Window {
             } else if (event.text == "l") {
                 root.clear-log();
             } else if (event.text == "f") {
+                if (root.log-size == LogView.minimized) {
+                    root.log-size = LogView.normal;
+                }
                 log-panel.focus-filter();
             } else {
                 return reject;
@@ -224,6 +276,8 @@ export component MainWindow inherits Window {
                 open: root.open-session;
                 new => { root.open(""); }
                 open-session(name) => { root.open(name); }
+                rename-session(name) => { root.session-to-rename = name; }
+                duplicate-session(name) => { root.duplicate(name); }
                 delete-session(name) => { root.session-to-delete = name; }
                 about => { root.show-about = true; }
                 theme-changed => { root.theme-changed(); }
@@ -252,6 +306,12 @@ export component MainWindow inherits Window {
                         root.decide-card-data(!leave-out);
                     }
                     cancelled => { root.ask-about-card-data = false; }
+                }
+
+                if root.session-to-rename != "": RenameQuestion {
+                    name: root.session-to-rename;
+                    renamed(new-name) => { root.rename(root.session-to-rename, new-name); }
+                    cancelled => { root.session-to-rename = ""; }
                 }
 
                 if root.session-to-delete != "": Question {
@@ -289,6 +349,11 @@ export component MainWindow inherits Window {
                         accepted => { root.send(); }
                     }
 
+                    if root.form.protocol == 2: CheckBox {
+                        label: "Check certificate";
+                        checked <=> root.form.verify;
+                    }
+
                     TextButton {
                         label: "Send";
                         hint: "Ctrl+Enter";
@@ -312,11 +377,22 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                HorizontalLayout {
-                    spacing: 12px;
+                if root.log-size != LogView.maximized: panels := Rectangle {
+                    private property <length> smallest: 392px;
+                    private property <length> shared: self.width - handle.width;
+                    private property <length> request-width: clamp(self.shared * root.request-share,
+                        self.smallest, self.shared - self.smallest);
+
+                    // The same size, whatever the panels contain.
+                    min-width: 2 * self.smallest + 12px;
+                    preferred-width: self.min-width;
+                    min-height: 230px;
+                    preferred-height: 230px;
                     vertical-stretch: 3;
 
                     Panel {
+                        x: 0px;
+                        width: panels.request-width;
 
                         HorizontalLayout {
                             spacing: 8px;
@@ -337,12 +413,10 @@ export component MainWindow inherits Window {
                             kind <=> root.form.kind;
                             length: root.form.length;
                             fields: root.iso-fields;
-                            new-field <=> root.new-field;
                             added-field <=> root.added-field;
                             hide-card-data: !root.show-card-data;
                             vertical-stretch: 1;
                             length-selected(index) => { root.form.length = index; }
-                            add-field => { root.add-field(); }
                             remove-field(index) => { root.remove-field(index); }
                         }
 
@@ -370,11 +444,26 @@ export component MainWindow inherits Window {
                             }
 
                             Note {
-                                text: "ms for a response";
+                                text: root.form.format == 3 ? "ms" : "ms for a response";
                                 horizontal-stretch: 1;
                             }
 
+                            if root.form.format == 3: Field {
+                                label: "Number of the field to add";
+                                placeholder: "Field number";
+                                text <=> root.new-field;
+                                input-type: number;
+                                width: 100px;
+                                accepted => { root.add-field(); }
+                            }
+
+                            if root.form.format == 3: TextButton {
+                                label: "Add field";
+                                clicked => { root.add-field(); }
+                            }
+
                             if root.form.format == 3: CardDataButton {
+                                width: 28px;
                                 shown: root.show-card-data;
                                 clicked => {
                                     root.show-card-data = !root.show-card-data;
@@ -382,14 +471,26 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            if root.form.protocol == 2: CheckBox {
-                                label: "Check certificate";
-                                checked <=> root.form.verify;
+                        }
+                    }
+
+                    handle := Handle {
+                        x: panels.request-width;
+                        moved-by(distance) => {
+                            root.request-share = clamp(panels.request-width + distance,
+                                panels.smallest, panels.shared - panels.smallest) / panels.shared;
+                        }
+                        double-clicked => { root.request-share = 0.5; }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.up) {
+                                root.layout-changed();
                             }
                         }
                     }
 
                     Panel {
+                        x: handle.x + handle.width;
+                        width: parent.width - self.x;
 
                         HorizontalLayout {
                             spacing: 8px;
@@ -416,7 +517,7 @@ export component MainWindow inherits Window {
                                 : "Nothing to show, 0 bytes.";
                             text: root.detail.text;
                             read-only: true;
-                            wrap: root.detail-format < 2 || root.detail-part == 2;
+                            wrap: root.detail.wrap;
                             vertical-stretch: 1;
                         }
 
@@ -434,11 +535,14 @@ export component MainWindow inherits Window {
 
                             Note {
                                 text: root.detail.note;
+                                // Hidden instead of cut off in a narrow panel.
+                                visible: self.width >= self.preferred-width;
                                 horizontal-stretch: 1;
                                 horizontal-alignment: right;
                             }
 
                             if root.detail.has-card-data: CardDataButton {
+                                width: 28px;
                                 shown: root.show-card-data;
                                 clicked => {
                                     root.show-card-data = !root.show-card-data;
@@ -447,12 +551,14 @@ export component MainWindow inherits Window {
                             }
 
                             if root.selected != 0: IconButton {
+                                width: 28px;
                                 label: "Use these request details again";
                                 icon: @image-url("icons/reuse.svg");
                                 clicked => { root.reuse(); }
                             }
 
                             if root.selected != 0: IconButton {
+                                width: 28px;
                                 label: "Copy";
                                 icon: @image-url("icons/copy.svg");
                                 clicked => { detail-text.copy-all(); }
@@ -467,41 +573,17 @@ export component MainWindow inherits Window {
                     selected: root.selected;
                     filter <=> root.filter;
                     filter-protocol <=> root.filter-protocol;
+                    size: root.log-size;
                     vertical-stretch: 2;
                     select(id) => { root.select-record(id); }
+                    view(id) => { root.view-record(id); }
+                    size-selected(size) => {
+                        root.log-size = size;
+                        root.take-focus();
+                        root.layout-changed();
+                    }
                     filter-changed => { root.refresh-log(); }
                     clear => { root.clear-log(); }
-                }
-            }
-        }
-    }
-
-    if root.message != "": VerticalLayout {
-        alignment: end;
-        padding: 28px;
-
-        HorizontalLayout {
-            alignment: center;
-
-            Rectangle {
-                max-width: 680px;
-                border-radius: Theme.radius;
-                background: root.message-is-error ? Theme.failed : Theme.ink;
-                accessible-role: text;
-                accessible-label: root.message;
-
-                HorizontalLayout {
-                    padding: 11px;
-                    padding-left: 18px;
-                    padding-right: 18px;
-
-                    Text {
-                        text: root.message;
-                        color: Theme.surface;
-                        font-size: Theme.body;
-                        font-weight: 600;
-                        wrap: word-wrap;
-                    }
                 }
             }
         }
@@ -511,6 +593,23 @@ export component MainWindow inherits Window {
         interval: 3s;
         running: root.message != "" && !root.message-is-error;
         triggered => { root.message = ""; }
+    }
+
+    if root.show-record: RecordView {
+        title: root.record-title;
+        sent: root.record-sent;
+        received: root.record-received;
+        format: root.detail-format;
+        show-card-data: root.show-card-data;
+        format-selected(index) => {
+            root.detail-format = index;
+            root.refresh-detail();
+        }
+        card-data-toggled => {
+            root.show-card-data = !root.show-card-data;
+            root.refresh-detail();
+        }
+        closed => { root.show-record = false; }
     }
 
     if root.show-about: Rectangle {
@@ -562,9 +661,45 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                if root.can-change-menu-entry: TextButton {
+                    label: root.has-menu-entry ? "Remove from the applications menu" : "Add to the applications menu";
+                    clicked => { root.change-menu-entry(); }
+                }
+
                 TextButton {
                     label: "Close";
                     clicked => { root.show-about = false; }
+                }
+            }
+        }
+    }
+
+    if root.message != "": VerticalLayout {
+        alignment: end;
+        padding: 28px;
+
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                max-width: 680px;
+                border-radius: Theme.radius;
+                background: root.message-is-error ? Theme.failed : Theme.ink;
+                accessible-role: text;
+                accessible-label: root.message;
+
+                HorizontalLayout {
+                    padding: 11px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+
+                    Text {
+                        text: root.message;
+                        color: Theme.surface;
+                        font-size: Theme.body;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }

@@ -1,13 +1,16 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Field, IconButton, Pressable, Segments, TextButton } from "controls.slint";
+import { Field, Icon, IconButton, Note, Pressable, Segments } from "controls.slint";
 
 export struct IsoField {
     number: int,
     name: string,
     value: string,
     max: int,
-    fixed: bool,
+    // 0 fixed, 1 LLVAR, 2 LLLVAR
+    size-kind: int,
+    // The length is not the standard one.
+    own-size: bool,
     uses-clock: bool,
     auto: bool,
     card-data: bool,
@@ -17,6 +20,13 @@ export global Iso8583 {
     pure callback kind-name(kind: string) -> string;
     // Bytes in a value, or -1 if it cannot be sent.
     pure callback value-size(value: string) -> int;
+
+    callback choose-size-kind(number: int, kind: int);
+    // Returns false if a field cannot have this length.
+    callback change-max(number: int, max: string) -> bool;
+    callback reset-size(number: int);
+    // Fields that have their own length but are not in this message.
+    in property <string> other-sizes;
 }
 
 component AutoButton inherits Pressable {
@@ -40,7 +50,97 @@ component AutoButton inherits Pressable {
     }
 }
 
-component FieldRow inherits HorizontalLayout {
+component SizeButton inherits Pressable {
+    in property <IsoField> field;
+    in property <string> text;
+    in property <bool> fits;
+    in property <bool> open;
+
+    label: (root.field.own-size ? "Own length: " : "Standard length: ")
+        + (root.field.size-kind == 0 ? "exactly " : "up to ") + root.field.max + " characters"
+        + (root.field.size-kind == 0 ? "" : " after " + (root.field.size-kind + 1) + " digits")
+        + ". Click to change";
+    background: root.open || self.has-hover ? Theme.raised : transparent;
+
+    HorizontalLayout {
+        alignment: end;
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 3px;
+
+        Text {
+            text: root.text;
+            color: root.fits ? Theme.muted : Theme.failed;
+            font-size: Theme.small;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Icon {
+                source: @image-url("icons/rename.svg");
+                color: root.field.own-size ? Theme.focus : Theme.muted;
+                width: 12px;
+                height: 12px;
+            }
+        }
+    }
+
+    Tooltip {
+        text: @markdown("\{root.label}");
+    }
+}
+
+component SizeEditor inherits HorizontalLayout {
+    in property <IsoField> field;
+    callback closed();
+
+    padding-left: 30px;
+    spacing: 8px;
+    height: Theme.control;
+
+    Segments {
+        options: ["Fixed", "LLVAR", "LLLVAR"];
+        current: root.field.size-kind;
+        selected(index) => {
+            Iso8583.choose-size-kind(root.field.number, index);
+            max.show();
+        }
+    }
+
+    max := Field {
+        label: "Length in characters";
+        input-type: number;
+        width: 60px;
+        init => { self.show(); }
+        edited => { self.wrong = !Iso8583.change-max(root.field.number, self.text); }
+        accepted => { root.closed(); }
+
+        function show() {
+            self.text = root.field.max;
+            self.wrong = false;
+        }
+    }
+
+    Note {
+        text: !max.wrong ? "characters" : root.field.size-kind == 1 ? "1 to 99" : "1 to 999";
+        color: max.wrong ? Theme.failed : Theme.muted;
+        horizontal-stretch: 1;
+    }
+
+    if root.field.own-size: IconButton {
+        width: 28px;
+        label: "Use the standard length";
+        icon: @image-url("icons/reuse.svg");
+        clicked => {
+            Iso8583.reset-size(root.field.number);
+            max.show();
+        }
+    }
+}
+
+component FieldRow inherits VerticalLayout {
     in property <IsoField> field;
     in-out property <string> value;
     in-out property <bool> auto;
@@ -48,80 +148,102 @@ component FieldRow inherits HorizontalLayout {
     out property <bool> has-focus: input.has-focus;
     callback remove();
 
+    // Shows only this value, until all card data is hidden again.
+    private property <bool> revealed;
+    private property <bool> can-reveal: root.field.card-data && root.hide-card-data;
+
+    private property <bool> editing-size;
+
     private property <int> size: Iso8583.value-size(root.value);
-    private property <bool> fits: root.field.fixed ? root.size == root.field.max
+    private property <bool> fits: root.field.size-kind == 0 ? root.size == root.field.max
         : root.size > 0 && root.size <= root.field.max;
 
     public function focus-value() {
         input.focus();
     }
 
-    height: Theme.control;
-    spacing: 8px;
+    changed hide-card-data => { root.revealed = false; }
 
-    Text {
-        text: root.field.number;
-        color: Theme.muted;
-        font-size: Theme.body;
-        width: 24px;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-    }
+    spacing: 6px;
 
-    Text {
-        text: root.field.name;
-        color: Theme.ink;
-        font-size: Theme.body;
-        width: 126px;
-        overflow: elide;
-        vertical-alignment: center;
-    }
+    HorizontalLayout {
+        height: Theme.control;
+        spacing: 6px;
 
-    Rectangle {
-        horizontal-stretch: 1;
-
-        input := Field {
-            visible: !root.auto;
-            width: 100%;
-            label: root.field.name;
-            placeholder: "";
-            text <=> root.value;
-            input-type: root.field.card-data && root.hide-card-data ? InputType.password : InputType.text;
-        }
-
-        if root.auto: Text {
-            x: 12px;
-            width: parent.width - 12px;
-            text: "Set when sent";
+        Text {
+            text: root.field.number;
             color: Theme.muted;
             font-size: Theme.body;
+            width: 24px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.field.name;
+            color: Theme.ink;
+            font-size: Theme.body;
+            width: 112px;
             overflow: elide;
             vertical-alignment: center;
         }
+
+        Rectangle {
+            horizontal-stretch: 1;
+
+            input := Field {
+                visible: !root.auto;
+                width: 100%;
+                label: root.field.name;
+                placeholder: "";
+                text <=> root.value;
+                input-type: root.can-reveal && !root.revealed ? InputType.password : InputType.text;
+            }
+
+            if root.auto: Text {
+                x: 12px;
+                width: parent.width - 12px;
+                text: "Set when sent";
+                color: Theme.muted;
+                font-size: Theme.body;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.can-reveal: IconButton {
+            width: 24px;
+            label: (root.revealed ? "Hide " : "Show ") + root.field.name;
+            icon: root.revealed ? @image-url("icons/hide.svg") : @image-url("icons/show.svg");
+            clicked => { root.revealed = !root.revealed; }
+        }
+
+        if root.field.uses-clock: AutoButton {
+            width: 46px;
+            on: root.auto;
+            clicked => { root.auto = !root.auto; }
+        }
+
+        SizeButton {
+            width: root.field.uses-clock ? 24px : 62px;
+            field: root.field;
+            text: root.field.uses-clock ? "" : max(root.size, 0) + "/" + root.field.max;
+            fits: root.size == 0 || root.fits;
+            open: root.editing-size;
+            clicked => { root.editing-size = !root.editing-size; }
+        }
+
+        IconButton {
+            width: 24px;
+            label: "Remove field " + root.field.number;
+            icon: @image-url("icons/close.svg");
+            clicked => { root.remove(); }
+        }
     }
 
-    // Clock fields have the Auto button in this place.
-    if !root.field.uses-clock: Text {
-        text: root.size <= 0 ? (root.field.fixed ? "" : "up to ") + root.field.max
-            : root.size + "/" + root.field.max;
-        color: root.size == 0 || root.fits ? Theme.muted : Theme.failed;
-        font-size: Theme.small;
-        width: 54px;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-    }
-
-    if root.field.uses-clock: AutoButton {
-        width: 54px;
-        on: root.auto;
-        clicked => { root.auto = !root.auto; }
-    }
-
-    IconButton {
-        width: 28px;
-        label: "Remove field " + root.field.number;
-        icon: @image-url("icons/close.svg");
-        clicked => { root.remove(); }
+    if root.editing-size: SizeEditor {
+        field: root.field;
+        closed => { root.editing-size = false; }
     }
 }
 
@@ -129,21 +251,17 @@ export component MessageEditor inherits VerticalLayout {
     in-out property <string> kind;
     in property <int> length;
     in property <[IsoField]> fields;
-    in-out property <string> new-field;
     // The field that was added last and still has to be filled in.
     in-out property <int> added-field;
     in property <bool> hide-card-data;
     callback length-selected(index: int);
-    callback add-field();
     callback remove-field(index: int);
 
-    private property <length> row-step: Theme.control + 6px;
-
-    function reveal(index: int) {
-        if (index * root.row-step + scroll.content-y < 0) {
-            scroll.content-y = -index * root.row-step;
-        } else if ((index + 1) * root.row-step > scroll.visible-height - scroll.content-y) {
-            scroll.content-y = scroll.visible-height - (index + 1) * root.row-step;
+    function reveal(top: length, size: length) {
+        if (top + scroll.content-y < 0) {
+            scroll.content-y = -top;
+        } else if (top + size > scroll.visible-height - scroll.content-y) {
+            scroll.content-y = scroll.visible-height - top - size;
         }
     }
 
@@ -201,9 +319,10 @@ export component MessageEditor inherits VerticalLayout {
                 remove => { root.remove-field(index); }
                 changed has-focus => {
                     if (self.has-focus) {
-                        root.reveal(index);
+                        root.reveal(self.y, self.height);
                     }
                 }
+                changed height => { root.reveal(self.y, self.height); }
                 init => {
                     if (field.number == root.added-field) {
                         root.added-field = 0;
@@ -212,23 +331,9 @@ export component MessageEditor inherits VerticalLayout {
                 }
             }
 
-            HorizontalLayout {
-                alignment: start;
-                spacing: 8px;
-
-                Field {
-                    label: "Number of the field to add";
-                    placeholder: "Field number";
-                    text <=> root.new-field;
-                    input-type: number;
-                    width: 112px;
-                    accepted => { root.add-field(); }
-                }
-
-                TextButton {
-                    label: "Add field";
-                    clicked => { root.add-field(); }
-                }
+            if Iso8583.other-sizes != "": Note {
+                text: "Own lengths also apply to field " + Iso8583.other-sizes;
+                height: 24px;
             }
         }
     }

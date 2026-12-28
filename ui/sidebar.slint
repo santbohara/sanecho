@@ -8,19 +8,31 @@ export struct SessionItem {
     target: string,
 }
 
+component SessionButton inherits IconButton {
+    in property <bool> shown;
+    out property <bool> active: self.has-hover || self.has-focus;
+
+    width: root.shown ? 28px : 0px;
+    opacity: root.shown ? 1 : 0;
+}
+
 component SessionRow inherits Pressable {
     in property <SessionItem> session;
     in property <bool> open;
+    callback rename();
+    callback duplicate();
     callback delete();
+
+    private property <bool> active: self.has-hover || self.has-focus
+        || rename-button.active || duplicate-button.active || delete-button.active;
 
     label: "Open session " + root.session.name;
     height: 52px;
-    background: root.open ? Theme.surface : (self.has-hover || delete-button.has-hover) ? Theme.raised : transparent;
+    background: root.open ? Theme.surface : root.active ? Theme.raised : transparent;
 
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 6px;
-        spacing: 6px;
 
         VerticalLayout {
             alignment: center;
@@ -46,11 +58,27 @@ component SessionRow inherits Pressable {
         VerticalLayout {
             alignment: center;
 
-            delete-button := IconButton {
-                label: "Delete session " + root.session.name;
-                icon: @image-url("icons/delete.svg");
-                opacity: root.has-hover || self.has-hover || root.open ? 1 : 0;
-                clicked => { root.delete(); }
+            HorizontalLayout {
+                rename-button := SessionButton {
+                    label: "Rename session " + root.session.name;
+                    icon: @image-url("icons/rename.svg");
+                    shown: root.active;
+                    clicked => { root.rename(); }
+                }
+
+                duplicate-button := SessionButton {
+                    label: "Duplicate session " + root.session.name;
+                    icon: @image-url("icons/copy.svg");
+                    shown: root.active;
+                    clicked => { root.duplicate(); }
+                }
+
+                delete-button := SessionButton {
+                    label: "Delete session " + root.session.name;
+                    icon: @image-url("icons/delete.svg");
+                    shown: root.active;
+                    clicked => { root.delete(); }
+                }
             }
         }
     }
@@ -61,6 +89,8 @@ export component Sidebar inherits Rectangle {
     in property <string> open;
     callback new();
     callback open-session(name: string);
+    callback rename-session(name: string);
+    callback duplicate-session(name: string);
     callback delete-session(name: string);
     callback about();
     callback theme-changed();
@@ -126,6 +156,8 @@ export component Sidebar inherits Rectangle {
                 session: session;
                 open: session.name == root.open;
                 clicked => { root.open-session(session.name); }
+                rename => { root.rename-session(session.name); }
+                duplicate => { root.duplicate-session(session.name); }
                 delete => { root.delete-session(session.name); }
             }
         }
@@ -139,8 +171,8 @@ export component Sidebar inherits Rectangle {
                 icon: Theme.choice == ThemeChoice.light ? @image-url("icons/light.svg")
                     : Theme.choice == ThemeChoice.dark ? @image-url("icons/dark.svg") : @image-url("icons/system.svg");
                 clicked => {
-                    Theme.choice = Theme.choice == ThemeChoice.system ? ThemeChoice.light
-                        : Theme.choice == ThemeChoice.light ? ThemeChoice.dark : ThemeChoice.system;
+                    Theme.choose(Theme.choice == ThemeChoice.system ? ThemeChoice.light
+                        : Theme.choice == ThemeChoice.light ? ThemeChoice.dark : ThemeChoice.system);
                     root.theme-changed();
                 }
             }

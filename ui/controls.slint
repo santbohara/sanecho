@@ -13,6 +13,7 @@ export component Pressable inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     out property <bool> has-hover: touch.has-hover;
+    out property <bool> has-focus: focus.has-focus;
     callback clicked();
 
     accessible-role: button;
@@ -209,6 +210,7 @@ export component Field inherits Rectangle {
     in property <string> placeholder: root.label;
     in-out property <string> text <=> input.text;
     in property <InputType> input-type <=> input.input-type;
+    in property <bool> wrong;
     out property <bool> has-focus: input.has-focus;
     callback accepted();
     callback edited();
@@ -222,7 +224,7 @@ export component Field inherits Rectangle {
     height: Theme.control;
     border-radius: Theme.radius;
     border-width: input.has-focus ? 2px : 1px;
-    border-color: input.has-focus ? Theme.focus : Theme.line;
+    border-color: root.wrong ? Theme.failed : input.has-focus ? Theme.focus : Theme.line;
     background: Theme.surface;
 
     TouchArea {
@@ -357,4 +359,48 @@ export component Editor inherits Rectangle {
             }
         }
     }
+}
+
+export component PanelTitle inherits HorizontalLayout {
+    in property <string> text;
+    in property <color> tone;
+
+    height: Theme.control;
+    spacing: 8px;
+    horizontal-stretch: 1;
+
+    VerticalLayout {
+        alignment: center;
+
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.tone;
+        }
+    }
+
+    Text {
+        text: root.text;
+        color: Theme.ink;
+        font-size: 14px;
+        font-weight: 600;
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+}
+
+export component Note inherits Text {
+    color: Theme.muted;
+    font-size: Theme.small;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component CardDataButton inherits IconButton {
+    in-out property <bool> shown;
+
+    label: root.shown ? "Hide card data" : "Show card data";
+    icon: root.shown ? @image-url("icons/hide.svg") : @image-url("icons/show.svg");
 }

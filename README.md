@@ -27,6 +27,10 @@ Download from the releases page.
 
 Check downloads against `SHA256SUMS.txt`.
 
+The AppImage and the `.tar.gz` do not install anything, so your desktop does not
+know their logo. To add it, open **About Sanecho** and choose **Add to the
+applications menu**. The same button removes the entry again.
+
 ## Use
 
 Choose TCP, UDP or TLS, enter a host and port, write what to send and press
@@ -45,16 +49,21 @@ In ASCII and text, write `\r`, `\n`, `\t` or `\x1F` for special characters, and
 <p align="center"><img src="docs/screenshots/iso8583.png" width="820" alt="A withdrawal request split into fields, and its response"></p>
 
 Messages follow ISO 8583:1987 in ASCII, with the bitmaps written as hex digits.
-A new message is an echo test. Add fields by number; Sanecho checks each value
-and works out the bitmaps and the length in front.
+A new message is an echo test. Add fields by number, from 2 to 128; Sanecho
+checks each value and works out the bitmaps (fields 1 and 65) and the length in
+front.
 
+- The pencil beside a field changes its length: **Fixed**, or **LLVAR** or
+  **LLLVAR** with 2 or 3 digits in front. Such a field takes any characters. Your
+  lengths are saved with the session and are used to read its responses too.
 - **Auto** fills fields 7, 11, 12, 13 and 37 from the local clock when you send.
   Fields 11 and 37 repeat if you send twice within a second.
 - To use a message you already have, paste it as ASCII and choose **ISO 8583**.
 - The length in front of a response is recognised by itself: none, 4 digits or
   2 bytes.
-- Card numbers, track data, PIN blocks and chip data are hidden until you choose
-  **Show card data**. Sanecho asks before saving them in a session.
+- Card numbers, track data, PIN blocks and chip data are hidden. The eye beside a
+  field shows that one, and **Show card data** shows all of them. Sanecho asks
+  before saving them in a session.
 - Content written as ASCII, text or hex is always shown and saved as it is, even
   if it contains card data.
 
@@ -65,12 +74,17 @@ complete when the other side closes the connection or sends nothing for 250 ms.
 Reading stops at 4 MB or after 60 seconds.
 
 Type a session name and press **Save** to keep the details. Choose the session
-on the left to use them again. Whatever was in the form when you closed Sanecho
-is there when you open it again.
+on the left to use them again, or point at it to rename, duplicate or delete it.
+Whatever was in the form when you closed Sanecho is there when you open it again.
 
 In the log, amber is what you sent and teal is what came back. The line between
 them grows with the time to the first response. Select a request to see its
-response, the bytes that were sent, and each step of the connection.
+response, the bytes that were sent, and each step of the connection. The button
+at the end of a row shows the request and the response beside each other.
+
+Drag the handle between the request and the response to resize them, or
+double-click it to make them equal. The buttons in the corner of the log minimize
+and maximize it.
 
 | Key | Action |
 | --- | --- |

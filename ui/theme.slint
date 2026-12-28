@@ -5,9 +5,17 @@ export enum ThemeChoice { system, light, dark }
 
 // Amber is always what was sent and teal is always what came back.
 export global Theme {
-    in-out property <ThemeChoice> choice;
-    out property <bool> dark: choice == ThemeChoice.dark
-        || (choice == ThemeChoice.system && Palette.color-scheme == ColorScheme.dark);
+    out property <ThemeChoice> choice;
+    // The palette is also used by menus, tooltips and scrollbars.
+    private property <color> background: Palette.background;
+    out property <bool> dark: background.to-hsv().value < 0.5;
+
+    public function choose(new-choice: ThemeChoice) {
+        choice = new-choice;
+        // With an unknown scheme the palette follows the system.
+        Palette.color-scheme = choice == ThemeChoice.light ? ColorScheme.light
+            : choice == ThemeChoice.dark ? ColorScheme.dark : ColorScheme.unknown;
+    }
 
     out property <color> sidebar: dark ? #1f1e1d : #e8efef;
     out property <color> canvas: dark ? #262624 : #e8efef;

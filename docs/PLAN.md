@@ -24,7 +24,7 @@ CI measures the sizes and fails a build that exceeds them.
 
 | | Target | Measured |
 | --- | --- | --- |
-| Executable | 16 MB or less | 15.8 MB |
+| Executable | 16 MB or less | 15.99 MB |
 | Each package | 8 MB or less | 5.8 to 7.8 MB |
 | Memory with an empty log | 45 MB or less | 29 MB |
 | Memory with a full log | 90 MB or less | not measured yet |
@@ -42,9 +42,9 @@ CI measures the sizes and fails a build that exceeds them.
 
 **Sessions**
 
-- Save the details of a request by name, then open, change or delete them from the list on the left.
+- Save the details of a request by name, then open, change, rename, duplicate or delete them from the list on the left.
 - The details that were in the form when the window closed come back at the next start.
-- Unsaved changes are never lost silently: opening another session asks first.
+- Unsaved changes are never lost silently: opening another session asks first. A deleted session leaves nothing behind in the form.
 - Two open windows do not undo each other's saved sessions, and a damaged file is reported, not overwritten.
 - Search and folders for longer lists.
 
@@ -52,7 +52,7 @@ CI measures the sizes and fails a build that exceeds them.
 
 - Another way to write a request, beside ASCII, text and hex: a message type and a list of numbered fields, each with its name.
 - Sanecho calculates the bitmaps and the length in front of the message: none, 4 ASCII digits or 2 bytes.
-- Fields are ASCII, as in ISO 8583:1987. Each value is checked against the length and type its field allows before sending.
+- Fields are ASCII, as in ISO 8583:1987. Each value is checked against the length and type its field allows before sending. The length of a field can be changed for one session, for sending and for reading.
 - Date, time, trace number and reference fields can fill themselves in from the local clock at the moment of sending.
 - A complete ASCII message can be pasted in and is split into fields.
 - Responses are split into the same named fields, with the meaning of the response code. How their length is written is recognised, not assumed. A damaged message is shown up to the point where it stops making sense.
@@ -177,9 +177,9 @@ Tested on Ubuntu 22.04, Debian 13, AlmaLinux 8 and Fedora 45.
 
 ## Known limits
 
-- **ISO 8583:** only ASCII messages with hex bitmaps. Binary, BCD and EBCDIC fields, and private field layouts, are not supported.
+- **ISO 8583:** only ASCII messages with hex bitmaps. Binary, BCD and EBCDIC fields are not supported.
 - **Clock values:** trace and reference numbers come from the time, so two requests in the same second share them.
-- **Card data:** it is recognised by field number. In ASCII, text or hex content, and in the part of a damaged message that cannot be read, it is not hidden.
+- **Card data:** it is recognised by field number. In a request written as ASCII, text or hex, and in a response that is not ISO 8583, it is not hidden.
 - **Old TLS:** rustls does not support TLS 1.0 or 1.1, so very old devices cannot be tested. Adding it would mean linking OpenSSL.
 - **Low ports:** Linux does not normally let a user program listen below port 1024.
 - **File access:** Sanecho can read and write what your user can, because exports can be saved anywhere.

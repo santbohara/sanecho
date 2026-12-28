@@ -33,6 +33,9 @@ pub struct Workspace {
     pub open: Option<String>,
     pub sessions: Vec<Session>,
     pub theme: Theme,
+    /// Percent of the width that the request takes, once it was changed.
+    pub request_width: Option<u8>,
+    pub log_minimized: bool,
 }
 
 impl Workspace {
@@ -44,16 +47,52 @@ impl Workspace {
     pub fn save_session(&mut self, name: &str, request: Request) {
         match self.sessions.iter_mut().find(|s| s.name == name) {
             Some(session) => session.request = request.clone(),
-            None => {
-                self.sessions.push(Session {
-                    name: name.into(),
-                    request: request.clone(),
-                });
-                self.sessions.sort_by_key(|s| s.name.to_lowercase());
-            }
+            None => self.add_session(name, request.clone()),
         }
         self.last = request;
         self.open = Some(name.into());
+    }
+
+    /// Copies a session under a new name and returns that name.
+    pub fn duplicate_session(&mut self, name: &str) -> Option<String> {
+        let request = self.session(name)?.request.clone();
+        let mut copy = format!("{name} copy");
+        let mut number = 2;
+        while self.session(&copy).is_some() {
+            copy = format!("{name} copy {number}");
+            number += 1;
+        }
+        self.add_session(&copy, request);
+        Some(copy)
+    }
+
+    pub fn rename_session(&mut self, name: &str, new_name: &str) -> Result<(), String> {
+        if new_name.is_empty() {
+            return Err("Enter a session name".into());
+        }
+        if new_name != name && self.session(new_name).is_some() {
+            return Err(format!("There is already a session named {new_name}"));
+        }
+        let session = self.sessions.iter_mut().find(|s| s.name == name);
+        let session = session.ok_or(format!("There is no session named {name} any more"))?;
+        session.name = new_name.into();
+        self.sort_sessions();
+        if self.open.as_deref() == Some(name) {
+            self.open = Some(new_name.into());
+        }
+        Ok(())
+    }
+
+    fn sort_sessions(&mut self) {
+        self.sessions.sort_by_key(|s| s.name.to_lowercase());
+    }
+
+    fn add_session(&mut self, name: &str, request: Request) {
+        self.sessions.push(Session {
+            name: name.into(),
+            request,
+        });
+        self.sort_sessions();
     }
 
     pub fn delete_session(&mut self, name: &str) {
@@ -183,6 +222,37 @@ mod tests {
         workspace.delete_session("beta");
         assert_eq!(workspace.open, None);
         assert_eq!(workspace.sessions.len(), 1);
+    }
+
+    #[test]
+    fn a_duplicate_gets_its_own_name() {
+        let mut workspace = Workspace::default();
+        workspace.save_session("beta", request("b"));
+        for copy in ["beta copy", "beta copy 2", "beta copy 3"] {
+            assert_eq!(workspace.duplicate_session("beta").as_deref(), Some(copy));
+            assert_eq!(workspace.session(copy).unwrap().request, request("b"));
+        }
+        assert_eq!(workspace.open.as_deref(), Some("beta"));
+        assert_eq!(workspace.duplicate_session("gone"), None);
+        assert_eq!(workspace.sessions.len(), 4);
+    }
+
+    #[test]
+    fn a_session_is_renamed_but_never_replaces_another() {
+        let mut workspace = Workspace::default();
+        workspace.save_session("alpha", request("a"));
+        workspace.save_session("beta", request("b"));
+        workspace.rename_session("beta", "Aardvark").unwrap();
+        assert_eq!(workspace.sessions[0].name, "Aardvark");
+        assert_eq!(workspace.sessions[0].request, request("b"));
+        assert_eq!(workspace.open.as_deref(), Some("Aardvark"));
+
+        workspace.rename_session("alpha", "Alpha").unwrap();
+        for (name, new_name) in [("Alpha", "Aardvark"), ("Alpha", ""), ("gone", "new")] {
+            assert!(workspace.rename_session(name, new_name).is_err());
+        }
+        assert_eq!(workspace.session("Alpha").unwrap().request, request("a"));
+        assert_eq!(workspace.sessions.len(), 2);
     }
 
     #[test]

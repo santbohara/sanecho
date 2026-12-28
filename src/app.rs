@@ -8,8 +8,10 @@ use jiff::ZonedDateTime;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 use sanecho::client;
+use sanecho::desktop::MenuEntry;
 use sanecho::iso8583::{
-    Field, Length, Message, describe, is_card_data, kind_name, mask, rule, uses_clock,
+    Field, Length, Message, Size, SizeKind, Sizes, describe, is_card_data, kind_name, mask, rule,
+    standard, uses_clock,
 };
 use sanecho::log::{Log, Record, Reply};
 use sanecho::payload::{Format, hex_dump};
@@ -17,7 +19,7 @@ use sanecho::request::{Protocol, Request};
 use sanecho::session::{Store, Theme, Workspace};
 
 use crate::ui::{
-    Detail, Form, Iso8583, IsoField, LogRow, MainWindow, Outcome, SessionItem, ThemeChoice,
+    Detail, Form, Iso8583, IsoField, LogRow, LogView, MainWindow, Outcome, SessionItem, ThemeChoice,
 };
 
 const PROTOCOLS: [Protocol; 3] = [Protocol::Tcp, Protocol::Udp, Protocol::Tls];
@@ -25,6 +27,9 @@ const FORMATS: [Format; 3] = [Format::Ascii, Format::Text, Format::Hex];
 /// The choice that follows the formats in the window.
 const ISO8583: i32 = FORMATS.len() as i32;
 const LENGTHS: [Length; 3] = [Length::None, Length::Digits, Length::Bytes];
+const SIZE_KINDS: [SizeKind; 3] = [SizeKind::Fixed, SizeKind::Llvar, SizeKind::Lllvar];
+/// In percent. A little more than half, so that a card number fits.
+const REQUEST_WIDTH: u8 = 52;
 /// Longer content would make the window slow. The log keeps all of it.
 const MAX_SHOWN: usize = 64 * 1024;
 
@@ -35,6 +40,9 @@ pub struct App {
     log: Arc<Mutex<Log>>,
     /// The session to open once the current one is saved.
     next: RefCell<Option<String>>,
+    /// Field lengths of the message in the form that are not the standard ones.
+    sizes: RefCell<Sizes>,
+    menu_entry: Option<MenuEntry>,
 }
 
 impl App {
@@ -51,6 +59,8 @@ impl App {
             workspace: RefCell::default(),
             log: Arc::default(),
             next: RefCell::default(),
+            sizes: RefCell::default(),
+            menu_entry: MenuEntry::for_this_program(),
         });
         let workspace = loaded.unwrap_or_else(|error| {
             app.show_error(&error);
@@ -61,12 +71,18 @@ impl App {
         window.set_session_name(workspace.open.clone().unwrap_or_default().into());
         window
             .global::<crate::ui::Theme>()
-            .set_choice(match workspace.theme {
+            .invoke_choose(match workspace.theme {
                 Theme::System => ThemeChoice::System,
                 Theme::Light => ThemeChoice::Light,
                 Theme::Dark => ThemeChoice::Dark,
             });
+        let width = workspace.request_width.unwrap_or(REQUEST_WIDTH);
+        window.set_request_share(f32::from(width) / 100.0);
+        if workspace.log_minimized {
+            window.set_log_size(LogView::Minimized);
+        }
         app.show_workspace(workspace);
+        app.show_menu_entry();
         app.connect(window);
         app
     }
@@ -101,8 +117,16 @@ impl App {
         on!(on_open, |app, name| app.ask_or_open(name));
         on!(on_decide_changes, |app, save| app.decide_changes(save));
         on!(on_decide_card_data, |app, keep| app.decide_card_data(keep));
+        on!(on_duplicate, |app, name| app.duplicate(&name));
+        on!(on_rename, |app, name, new_name| app
+            .rename(&name, new_name.trim()));
+        on!(on_change_menu_entry, |app| app.change_menu_entry());
         on!(on_delete, |app, name| app.delete(&name));
         on!(on_select_record, |app, id| app.select(id));
+        on!(on_view_record, |app, id| {
+            app.window().set_show_record(true);
+            app.select(id);
+        });
         on!(on_reuse, |app| app.reuse());
         on!(on_refresh_detail, |app| show_detail(
             &app.window(),
@@ -111,12 +135,24 @@ impl App {
         on!(on_refresh_log, |app| show_log(&app.window(), &app.log()));
         on!(on_clear_log, |app| app.clear_log());
         on!(on_theme_changed, |app| app.save_theme());
+        on!(on_layout_changed, |app| app.save_layout());
 
         let iso8583 = window.global::<Iso8583>();
         iso8583.on_kind_name(|kind| kind_name(&kind).into());
         iso8583.on_value_size(|value| match Format::Ascii.decode(&value) {
             Ok(bytes) => bytes.len() as i32,
             Err(_) => -1,
+        });
+        let app = self.clone();
+        iso8583.on_choose_size_kind(move |number, kind| {
+            app.choose_size_kind(number as u8, SIZE_KINDS[kind as usize]);
+        });
+        let app = self.clone();
+        iso8583.on_change_max(move |number, max| app.change_max(number as u8, &max));
+        let app = self.clone();
+        iso8583.on_reset_size(move |number| {
+            app.sizes.borrow_mut().remove(&(number as u8));
+            app.show_sizes();
         });
     }
 
@@ -236,7 +272,8 @@ impl App {
 
     fn request(&self) -> Request {
         let window = self.window();
-        from_form(window.get_form(), window.get_iso_fields().iter())
+        let sizes = self.sizes.borrow().clone();
+        from_form(window.get_form(), window.get_iso_fields().iter(), sizes)
     }
 
     fn show_request(&self, request: &Request) {
@@ -245,6 +282,11 @@ impl App {
         window.set_added_field(0);
         window.set_form(form);
         window.set_iso_fields(ModelRc::new(VecModel::from(fields)));
+        let message = request.iso8583.as_ref();
+        self.sizes
+            .replace(message.map_or(Sizes::new(), |message| message.sizes.clone()));
+        self.show_sizes();
+        window.invoke_take_focus();
     }
 
     /// Writes the same request in another way.
@@ -265,6 +307,9 @@ impl App {
                     form.payload = payload.into();
                     form.format = format;
                     window.set_form(form);
+                    if request.iso8583.is_some() {
+                        window.invoke_take_focus();
+                    }
                 })
         };
         match changed {
@@ -274,14 +319,18 @@ impl App {
     }
 
     fn split_into_fields(&self, request: &Request) -> Result<Message, String> {
+        let sizes = self.sizes.borrow().clone();
         if request.payload.trim().is_empty() {
-            return Ok(Message::default());
+            return Ok(Message {
+                sizes,
+                ..Message::default()
+            });
         }
-        let message = Message::parse(&request.bytes()?)
+        let message = Message::parse(&request.bytes()?, &sizes)
             .map_err(|error| format!("{error}. Clear the content to start a new message"))?;
         let mut form = self.window().get_form();
         form.format = ISO8583;
-        let before = from_form(form, self.window().get_iso_fields().iter());
+        let before = from_form(form, self.window().get_iso_fields().iter(), sizes);
         Ok(match before.iso8583 {
             Some(before) => message.with_clock_of(&before),
             None => message,
@@ -301,7 +350,7 @@ impl App {
     fn add_field(&self) {
         let window = self.window();
         let typed = window.get_new_field();
-        let number = typed.trim().parse().ok().filter(|n| rule(*n).is_some());
+        let number = typed.trim().parse().ok().filter(|n| standard(*n).is_some());
         let Some(number) = number else {
             return self.show_error("Enter a field number from 2 to 128, but not 65");
         };
@@ -318,13 +367,17 @@ impl App {
         change_rows(&fields, |rows| {
             rows.insert(
                 position,
-                to_iso_field(&Field {
-                    number,
-                    value: String::new(),
-                    auto: uses_clock(number),
-                }),
+                to_iso_field(
+                    &Field {
+                        number,
+                        value: String::new(),
+                        auto: uses_clock(number),
+                    },
+                    &self.sizes.borrow(),
+                ),
             );
         });
+        self.show_sizes();
         self.show_message("");
     }
 
@@ -332,6 +385,58 @@ impl App {
         change_rows(&self.window().get_iso_fields(), |rows| {
             rows.remove(index as usize);
         });
+        self.show_sizes();
+        self.window().invoke_take_focus();
+    }
+
+    fn choose_size_kind(&self, number: u8, kind: SizeKind) {
+        let rule = rule(number, &self.sizes.borrow());
+        if let Some(rule) = rule {
+            let max = rule.size.max.min(kind.limit());
+            self.set_size(number, Size { kind, max });
+        }
+    }
+
+    fn change_max(&self, number: u8, max: &str) -> bool {
+        let rule = rule(number, &self.sizes.borrow());
+        let (Some(rule), Ok(max)) = (rule, max.trim().parse()) else {
+            return false;
+        };
+        self.set_size(number, Size { max, ..rule.size })
+    }
+
+    fn set_size(&self, number: u8, size: Size) -> bool {
+        if !size.is_valid() {
+            return false;
+        }
+        if standard(number).is_some_and(|rule| rule.size == size) {
+            self.sizes.borrow_mut().remove(&number);
+        } else {
+            self.sizes.borrow_mut().insert(number, size);
+        }
+        self.show_sizes();
+        true
+    }
+
+    /// Shows the lengths beside the fields, and names the fields that have
+    /// their own length without being in the message.
+    fn show_sizes(&self) {
+        let window = self.window();
+        let sizes = self.sizes.borrow();
+        let mut others: Vec<i32> = sizes.keys().map(|number| i32::from(*number)).collect();
+        change_rows(&window.get_iso_fields(), |rows| {
+            for (index, field) in rows.iter().enumerate() {
+                others.retain(|number| *number != field.number);
+                let shown = with_size(field.clone(), &sizes);
+                if shown != field {
+                    rows.set_row_data(index, shown);
+                }
+            }
+        });
+        let others: Vec<String> = others.iter().map(i32::to_string).collect();
+        window
+            .global::<Iso8583>()
+            .set_other_sizes(others.join(", ").into());
     }
 
     fn has_changes(&self) -> bool {
@@ -375,8 +480,69 @@ impl App {
         });
     }
 
+    /// Copies a saved session and opens the copy, ready to be changed.
+    fn duplicate(&self, name: &str) {
+        let mut copy = None;
+        if !self.update(|workspace| copy = workspace.duplicate_session(name)) {
+            return;
+        }
+        match copy {
+            Some(copy) => {
+                self.ask_or_open(copy.as_str().into());
+                self.show_message(&format!("Saved {copy}"));
+            }
+            None => self.show_error(&format!("There is no session named {name} any more")),
+        }
+    }
+
+    /// Closes the question if the name could be used.
+    fn rename(&self, name: &str, new_name: &str) {
+        let mut result = Ok(());
+        if !self.update(|workspace| result = workspace.rename_session(name, new_name)) {
+            return;
+        }
+        if let Err(error) = result {
+            return self.show_error(&error);
+        }
+        let window = self.window();
+        window.set_session_to_rename("".into());
+        if window.get_session_name() == name {
+            window.set_session_name(new_name.into());
+        }
+        self.show_message(&format!("Renamed to {new_name}"));
+    }
+
+    fn show_menu_entry(&self) {
+        let window = self.window();
+        window.set_can_change_menu_entry(self.menu_entry.is_some());
+        window.set_has_menu_entry(self.menu_entry.as_ref().is_some_and(MenuEntry::exists));
+    }
+
+    fn change_menu_entry(&self) {
+        let Some(entry) = &self.menu_entry else {
+            return;
+        };
+        let (result, message) = if entry.exists() {
+            (entry.remove(), "Removed from the applications menu")
+        } else {
+            let message = "Added to the applications menu. Start Sanecho again to see its logo";
+            (entry.add(), message)
+        };
+        match result {
+            Ok(()) => self.show_message(message),
+            Err(error) => self.show_error(&error),
+        }
+        self.show_menu_entry();
+    }
+
     fn delete(&self, name: &str) {
+        // The form goes with its session, unless it has changes of its own.
+        let is_open = self.workspace.borrow().open.as_deref() == Some(name);
+        let close = is_open && !self.has_changes();
         if self.update(|workspace| workspace.delete_session(name)) {
+            if close {
+                self.open("");
+            }
             self.show_message(&format!("Deleted {name}"));
         }
     }
@@ -406,6 +572,16 @@ impl App {
             ThemeChoice::Dark => Theme::Dark,
         };
         self.update(|workspace| workspace.theme = theme);
+    }
+
+    fn save_layout(&self) {
+        let window = self.window();
+        let width = (window.get_request_share() * 100.0).round() as u8;
+        let minimized = window.get_log_size() == LogView::Minimized;
+        self.update(|workspace| {
+            workspace.request_width = Some(width);
+            workspace.log_minimized = minimized;
+        });
     }
 
     /// Changes the saved workspace and shows the result, or why it failed.
@@ -484,10 +660,12 @@ fn to_form(request: &Request) -> (Form, Vec<IsoField>) {
         wait: request.wait_ms.as_str().into(),
         verify: request.verify_certificate,
     };
-    (form, message.fields.iter().map(to_iso_field).collect())
+    let fields = message.fields.iter();
+    let fields = fields.map(|field| to_iso_field(field, &message.sizes));
+    (form, fields.collect())
 }
 
-fn from_form(form: Form, fields: impl Iterator<Item = IsoField>) -> Request {
+fn from_form(form: Form, fields: impl Iterator<Item = IsoField>, sizes: Sizes) -> Request {
     let request = Request {
         protocol: PROTOCOLS[form.protocol as usize],
         host: form.host.into(),
@@ -501,6 +679,7 @@ fn from_form(form: Form, fields: impl Iterator<Item = IsoField>) -> Request {
             length: LENGTHS[form.length as usize],
             kind: form.kind.into(),
             fields: fields.map(from_iso_field).collect(),
+            sizes,
         };
         return with_message(request, message);
     }
@@ -511,17 +690,30 @@ fn from_form(form: Form, fields: impl Iterator<Item = IsoField>) -> Request {
     }
 }
 
-fn to_iso_field(field: &Field) -> IsoField {
-    let rule = rule(field.number);
-    IsoField {
+fn to_iso_field(field: &Field, sizes: &Sizes) -> IsoField {
+    let name = standard(field.number).map_or("Unknown", |rule| rule.name);
+    let shown = IsoField {
         number: field.number.into(),
-        name: rule.as_ref().map_or("Unknown", |rule| rule.name).into(),
+        name: name.into(),
         value: field.value.as_str().into(),
-        max: rule.as_ref().map_or(0, |rule| rule.max as i32),
-        fixed: rule.is_some_and(|rule| rule.is_fixed()),
         uses_clock: uses_clock(field.number),
         auto: field.auto,
         card_data: is_card_data(field.number),
+        ..IsoField::default()
+    };
+    with_size(shown, sizes)
+}
+
+fn with_size(field: IsoField, sizes: &Sizes) -> IsoField {
+    let number = field.number as u8;
+    let Some(rule) = rule(number, sizes) else {
+        return field;
+    };
+    IsoField {
+        max: rule.size.max as i32,
+        size_kind: position(&SIZE_KINDS, rule.size.kind),
+        own_size: sizes.contains_key(&number),
+        ..field
     }
 }
 
@@ -605,16 +797,26 @@ fn to_row(record: &Record) -> LogRow {
 
 /// Fills the panel beside the request with the selected record.
 fn show_detail(window: &MainWindow, log: &Log) {
-    let detail = match log.get(window.get_selected() as u64) {
-        Some(record) => to_detail(
-            record,
-            window.get_detail_part(),
-            window.get_detail_format(),
-            window.get_show_card_data(),
-        ),
-        None => Detail::default(),
+    let Some(record) = log.get(window.get_selected() as u64) else {
+        return window.set_detail(Detail::default());
     };
-    window.set_detail(detail);
+    let detail = |part| {
+        let format = window.get_detail_format();
+        to_detail(record, part, format, window.get_show_card_data())
+    };
+    window.set_detail(detail(window.get_detail_part()));
+    if window.get_show_record() {
+        window.set_record_title(record_title(record).into());
+        window.set_record_received(detail(0));
+        window.set_record_sent(detail(1));
+    }
+}
+
+fn record_title(record: &Record) -> String {
+    let request = &record.request;
+    let time = local_time(record.started, "%H:%M:%S%.3f");
+    let (protocol, target) = (request.protocol, request.target());
+    format!("Request {} at {time}, {protocol} {target}", record.id)
 }
 
 fn to_detail(record: &Record, part: i32, format: i32, show_card_data: bool) -> Detail {
@@ -638,6 +840,7 @@ fn to_detail(record: &Record, part: i32, format: i32, show_card_data: bool) -> D
                 title: title.into(),
                 outcome,
                 text: connection_text(record).into(),
+                wrap: true,
                 ..Detail::default()
             };
         }
@@ -645,14 +848,26 @@ fn to_detail(record: &Record, part: i32, format: i32, show_card_data: bool) -> D
     let shown = &bytes[..bytes.len().min(MAX_SHOWN)];
     // Content that was not written as ISO 8583 is only taken for it on request.
     let may_have_card_data = format == ISO8583 || record.request.iso8583.is_some();
-    let masked = mask(shown);
+    let standard = Sizes::new();
+    let message = record.request.iso8583.as_ref();
+    let sizes = message.map_or(&standard, |message| &message.sizes);
+    let masked = mask(shown, sizes);
     let has_card_data = may_have_card_data && masked != shown;
     let error = reply.and_then(|reply| reply.error.clone());
+    // Columns only line up as long as their lines are not wrapped.
+    let mut wrap = format != ISO8583 && FORMATS[format as usize] != Format::Hex;
     let text = match (part, error) {
-        (0, Some(error)) if bytes.is_empty() => error,
+        (0, Some(error)) if bytes.is_empty() => {
+            wrap = true;
+            error
+        }
         _ if shown.is_empty() => String::new(),
-        _ if format == ISO8583 => describe(shown, !show_card_data)
-            .unwrap_or_else(|problem| format!("{problem}. Choose ASCII, Text or Hex to see it.")),
+        _ if format == ISO8583 => {
+            describe(shown, sizes, !show_card_data).unwrap_or_else(|problem| {
+                wrap = true;
+                format!("{problem}. Choose ASCII, Text or Hex to see it.")
+            })
+        }
         _ => {
             let shown = if has_card_data && !show_card_data {
                 &masked
@@ -678,6 +893,7 @@ fn to_detail(record: &Record, part: i32, format: i32, show_card_data: bool) -> D
         title: title.into(),
         outcome,
         text: text.into(),
+        wrap,
         note: note.into(),
         has_card_data,
     }
@@ -750,12 +966,24 @@ mod tests {
             request.clone(),
             Message {
                 length: Length::Bytes,
+                sizes: Sizes::from([(
+                    70,
+                    Size {
+                        kind: SizeKind::Llvar,
+                        max: 12,
+                    },
+                )]),
                 ..Message::default()
             },
         );
         for request in [request, iso8583] {
             let (form, fields) = to_form(&request);
-            assert_eq!(from_form(form, fields.into_iter()), request);
+            let sizes = request
+                .iso8583
+                .as_ref()
+                .map(|message| message.sizes.clone());
+            let shown = from_form(form, fields.into_iter(), sizes.unwrap_or_default());
+            assert_eq!(shown, request);
         }
     }
 

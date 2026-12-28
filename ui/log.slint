@@ -1,8 +1,10 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Field, Icon, Pressable, Segments, TextButton } from "controls.slint";
+import { Field, IconButton, Note, Pressable, Segments, TextButton } from "controls.slint";
 
 export enum Outcome { waiting, answered, silent, failed }
+
+export enum LogView { normal, minimized, maximized }
 
 export struct LogRow {
     id: int,
@@ -63,6 +65,7 @@ component Cell inherits Text {
 component Row inherits HorizontalLayout {
     in property <LogRow> entry;
     in property <bool> heading;
+    callback view();
     private property <color> tone: root.heading ? Theme.muted : Theme.ink;
 
     padding-left: 12px;
@@ -96,6 +99,14 @@ component Row inherits HorizontalLayout {
         color: root.heading ? Theme.muted : root.entry.outcome == Outcome.failed ? Theme.failed : Theme.ink;
         width: 96px;
     }
+    if root.heading: Rectangle { width: 28px; }
+    if !root.heading: IconButton {
+        label: "View request and response " + root.entry.id;
+        icon: @image-url("icons/view.svg");
+        width: 28px;
+        height: 28px;
+        clicked => { root.view(); }
+    }
 }
 
 export component LogPanel inherits Rectangle {
@@ -104,7 +115,11 @@ export component LogPanel inherits Rectangle {
     in property <int> selected;
     in-out property <string> filter;
     in-out property <int> filter-protocol;
+    in property <LogView> size;
+    private property <bool> minimized: root.size == LogView.minimized;
     callback select(id: int);
+    callback view(id: int);
+    callback size-selected(size: LogView);
     callback filter-changed();
     callback clear();
 
@@ -112,15 +127,26 @@ export component LogPanel inherits Rectangle {
         filter-field.select();
     }
 
-    min-height: 140px;
-    preferred-height: 140px;
+    min-height: root.minimized ? 48px : 140px;
+    preferred-height: self.min-height;
+    max-height: root.minimized ? 48px : 100000px;
     border-radius: 12px;
     background: Theme.surface;
     clip: true;
 
+    if root.minimized: Note {
+        x: 24px;
+        text: root.total == 0 ? "Log, nothing sent yet"
+            : root.total == 1 ? "Log, 1 request" : "Log, " + root.total + " requests";
+        font-size: Theme.body;
+    }
+
     VerticalLayout {
+        visible: !root.minimized;
+
         HorizontalLayout {
             padding: 12px;
+            padding-right: buttons.width + 20px;
             spacing: 8px;
 
             filter-field := Field {
@@ -179,8 +205,29 @@ export component LogPanel inherits Rectangle {
 
                 Row {
                     entry: entry;
+                    view => { root.view(entry.id); }
                 }
             }
+        }
+    }
+
+    buttons := HorizontalLayout {
+        x: parent.width - self.width - 12px;
+        y: root.minimized ? 6px : 12px;
+        width: 2 * Theme.control;
+        height: Theme.control;
+
+        IconButton {
+            label: root.minimized ? "Restore the log" : "Minimize the log";
+            icon: root.minimized ? @image-url("icons/up.svg") : @image-url("icons/down.svg");
+            clicked => { root.size-selected(root.minimized ? LogView.normal : LogView.minimized); }
+        }
+
+        IconButton {
+            property <bool> maximized: root.size == LogView.maximized;
+            label: self.maximized ? "Restore the log" : "Maximize the log";
+            icon: self.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
+            clicked => { root.size-selected(self.maximized ? LogView.normal : LogView.maximized); }
         }
     }
 }
