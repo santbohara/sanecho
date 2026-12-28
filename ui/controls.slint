@@ -209,6 +209,7 @@ export component Field inherits Rectangle {
     in property <string> placeholder: root.label;
     in-out property <string> text <=> input.text;
     in property <InputType> input-type <=> input.input-type;
+    out property <bool> has-focus: input.has-focus;
     callback accepted();
     callback edited();
 
@@ -257,7 +258,7 @@ export component Field inherits Rectangle {
                 property <length> offset;
 
                 accessible-label: root.label;
-                x: min(0px, max(parent.width - self.width, self.offset));
+                x: self.has-focus ? min(0px, max(parent.width - self.width, self.offset)) : 0px;
                 width: max(parent.width, self.preferred-width + 2px);
                 height: 100%;
                 single-line: true;

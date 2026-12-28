@@ -1,8 +1,10 @@
 use std::fmt;
 use std::time::Duration;
 
+use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize};
 
+use crate::iso8583::Message;
 use crate::payload::Format;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +35,9 @@ pub struct Request {
     pub port: String,
     pub payload: String,
     pub format: Format,
+    /// Sent instead of the payload.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iso8583: Option<Message>,
     pub wait_ms: String,
     pub verify_certificate: bool,
 }
@@ -45,6 +50,7 @@ impl Default for Request {
             port: String::new(),
             payload: String::new(),
             format: Format::Ascii,
+            iso8583: None,
             wait_ms: "3000".into(),
             verify_certificate: true,
         }
@@ -72,6 +78,28 @@ impl Request {
         }
     }
 
+    /// What would be sent now.
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        match &self.iso8583 {
+            Some(message) => message.encode(ZonedDateTime::now().datetime()),
+            None => self.format.decode(&self.payload),
+        }
+    }
+
+    pub fn without_card_data(mut self) -> Request {
+        self.iso8583 = self.iso8583.map(Message::without_card_data);
+        self
+    }
+
+    /// Whether both hold the same card data. True if neither has any.
+    pub fn same_card_data(&self, other: &Request) -> bool {
+        let card_data = |request: &Request| -> Vec<(u8, String)> {
+            let fields = request.iso8583.iter().flat_map(Message::card_data);
+            fields.map(|f| (f.number, f.value.clone())).collect()
+        };
+        card_data(self) == card_data(other)
+    }
+
     pub fn prepare(&self) -> Result<Prepared, String> {
         let host = self.host.trim().trim_matches(['[', ']']);
         if host.is_empty() {
@@ -89,7 +117,7 @@ impl Request {
             protocol: self.protocol,
             host: host.into(),
             port,
-            payload: self.format.decode(&self.payload)?,
+            payload: self.bytes()?,
             wait,
             verify_certificate: self.verify_certificate,
         })
@@ -99,6 +127,7 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::iso8583::Field;
 
     fn request(host: &str, port: &str) -> Request {
         Request {
@@ -140,6 +169,37 @@ mod tests {
             assert_eq!(request.target(), "[::1]:80");
             assert_eq!(request.prepare().unwrap().host, "::1");
         }
+    }
+
+    #[test]
+    fn an_iso_message_is_sent_instead_of_the_payload() {
+        let request = Request {
+            payload: "ignored".into(),
+            iso8583: Some(Message::default()),
+            ..request("a", "80")
+        };
+        let payload = request.prepare().unwrap().payload;
+        assert!(payload.starts_with(b"00550800"), "{payload:?}");
+    }
+
+    #[test]
+    fn card_data_can_be_left_out() {
+        let card = Message {
+            fields: vec![Field {
+                number: 2,
+                value: "4000001234567890".into(),
+                auto: false,
+            }],
+            ..Message::default()
+        };
+        let with = Request {
+            iso8583: Some(card),
+            ..request("a", "80")
+        };
+        let without = with.clone().without_card_data();
+        assert!(!with.same_card_data(&without));
+        assert!(without.same_card_data(&Request::default()));
+        assert!(!serde_json::to_string(&without).unwrap().contains("7890"));
     }
 
     #[test]

@@ -3,15 +3,20 @@ import { Theme, ThemeChoice } from "theme.slint";
 import { CheckBox, Editor, Field, IconButton, Segments, TextButton } from "controls.slint";
 import { SessionItem, Sidebar } from "sidebar.slint";
 import { LogPanel, LogRow, Outcome } from "log.slint";
+import { Iso8583, IsoField, MessageEditor } from "iso8583.slint";
 
-export { Theme, ThemeChoice, Outcome }
+export { Theme, ThemeChoice, Outcome, Iso8583, IsoField }
 
 export struct Form {
     protocol: int,
     host: string,
     port: string,
     payload: string,
+    // 0 ASCII, 1 text, 2 hex, 3 ISO 8583
     format: int,
+    // Type and length of an ISO 8583 message.
+    kind: string,
+    length: int,
     wait: string,
     verify: bool,
 }
@@ -21,12 +26,15 @@ export struct Detail {
     outcome: Outcome,
     text: string,
     note: string,
+    has-card-data: bool,
 }
 
 component Panel inherits Rectangle {
-    // The same width for every panel, whatever it contains.
-    min-width: 370px;
-    preferred-width: 370px;
+    // The same size for every panel, whatever it contains.
+    min-width: 430px;
+    preferred-width: 430px;
+    min-height: 230px;
+    preferred-height: 230px;
     horizontal-stretch: 1;
     border-radius: 12px;
     background: Theme.surface;
@@ -74,6 +82,13 @@ component Note inherits Text {
     font-size: Theme.small;
     vertical-alignment: center;
     overflow: elide;
+}
+
+component CardDataButton inherits IconButton {
+    in-out property <bool> shown;
+
+    label: root.shown ? "Hide card data" : "Show card data";
+    icon: root.shown ? @image-url("icons/hide.svg") : @image-url("icons/show.svg");
 }
 
 component Question inherits Rectangle {
@@ -126,6 +141,10 @@ component Question inherits Rectangle {
 export component MainWindow inherits Window {
     in property <string> version;
     in-out property <Form> form;
+    in property <[IsoField]> iso-fields;
+    in-out property <string> new-field;
+    in-out property <int> added-field;
+    in-out property <bool> show-card-data;
     in-out property <string> session-name;
     in property <string> open-session;
     in property <[SessionItem]> sessions;
@@ -142,17 +161,19 @@ export component MainWindow inherits Window {
     in-out property <int> detail-part;
     in-out property <int> detail-format;
 
-    // The session waiting to be opened while unsaved changes are decided on.
-    in-out property <string> next-session;
     in-out property <bool> ask-about-changes;
+    in-out property <bool> ask-about-card-data;
     in-out property <string> session-to-delete;
     in-out property <bool> show-about;
 
     callback send();
     callback save();
-    callback convert-payload(format: int);
+    callback choose-format(format: int);
+    callback add-field();
+    callback remove-field(index: int);
     callback open(name: string);
     callback decide-changes(save: bool);
+    callback decide-card-data(keep: bool);
     callback delete(name: string);
     callback select-record(id: int);
     callback reuse();
@@ -165,7 +186,7 @@ export component MainWindow inherits Window {
     icon: @image-url("../assets/icons/sanecho-256.png");
     preferred-width: 1180px;
     preferred-height: 760px;
-    min-width: 1020px;
+    min-width: 1130px;
     min-height: 600px;
     background: Theme.canvas;
     default-font-size: Theme.body;
@@ -220,6 +241,17 @@ export component MainWindow inherits Window {
                     no: "Discard";
                     answered(yes) => { root.decide-changes(yes); }
                     cancelled => { root.ask-about-changes = false; }
+                }
+
+                if root.ask-about-card-data: Question {
+                    text: "Save the card data in this message too? The file is not encrypted.";
+                    yes: "Leave it out";
+                    no: "Save it too";
+                    answered(leave-out) => {
+                        root.ask-about-card-data = false;
+                        root.decide-card-data(!leave-out);
+                    }
+                    cancelled => { root.ask-about-card-data = false; }
                 }
 
                 if root.session-to-delete != "": Question {
@@ -282,7 +314,7 @@ export component MainWindow inherits Window {
 
                 HorizontalLayout {
                     spacing: 12px;
-                    vertical-stretch: 1;
+                    vertical-stretch: 3;
 
                     Panel {
 
@@ -295,13 +327,26 @@ export component MainWindow inherits Window {
                             }
 
                             Segments {
-                                options: ["ASCII", "Text", "Hex"];
+                                options: ["ASCII", "Text", "Hex", "ISO 8583"];
                                 current: root.form.format;
-                                selected(index) => { root.convert-payload(index); }
+                                selected(index) => { root.choose-format(index); }
                             }
                         }
 
-                        Editor {
+                        if root.form.format == 3: MessageEditor {
+                            kind <=> root.form.kind;
+                            length: root.form.length;
+                            fields: root.iso-fields;
+                            new-field <=> root.new-field;
+                            added-field <=> root.added-field;
+                            hide-card-data: !root.show-card-data;
+                            vertical-stretch: 1;
+                            length-selected(index) => { root.form.length = index; }
+                            add-field => { root.add-field(); }
+                            remove-field(index) => { root.remove-field(index); }
+                        }
+
+                        if root.form.format != 3: Editor {
                             label: "Request content";
                             placeholder: root.form.format == 2
                                 ? "What to send, such as 48 65 6C 6C 6F."
@@ -329,6 +374,14 @@ export component MainWindow inherits Window {
                                 horizontal-stretch: 1;
                             }
 
+                            if root.form.format == 3: CardDataButton {
+                                shown: root.show-card-data;
+                                clicked => {
+                                    root.show-card-data = !root.show-card-data;
+                                    root.refresh-detail();
+                                }
+                            }
+
                             if root.form.protocol == 2: CheckBox {
                                 label: "Check certificate";
                                 checked <=> root.form.verify;
@@ -347,7 +400,7 @@ export component MainWindow inherits Window {
                             }
 
                             if root.detail-part != 2: Segments {
-                                options: ["ASCII", "Text", "Hex"];
+                                options: ["ASCII", "Text", "Hex", "ISO 8583"];
                                 current: root.detail-format;
                                 selected(index) => {
                                     root.detail-format = index;
@@ -358,10 +411,12 @@ export component MainWindow inherits Window {
 
                         detail-text := Editor {
                             label: "Selected request and response";
-                            placeholder: "Press Send, or choose a request in the log, to see its response.";
+                            placeholder: root.selected == 0
+                                ? "Press Send, or choose a request in the log, to see its response."
+                                : "Nothing to show, 0 bytes.";
                             text: root.detail.text;
                             read-only: true;
-                            wrap: root.detail-format != 2 || root.detail-part == 2;
+                            wrap: root.detail-format < 2 || root.detail-part == 2;
                             vertical-stretch: 1;
                         }
 
@@ -381,6 +436,14 @@ export component MainWindow inherits Window {
                                 text: root.detail.note;
                                 horizontal-stretch: 1;
                                 horizontal-alignment: right;
+                            }
+
+                            if root.detail.has-card-data: CardDataButton {
+                                shown: root.show-card-data;
+                                clicked => {
+                                    root.show-card-data = !root.show-card-data;
+                                    root.refresh-detail();
+                                }
                             }
 
                             if root.selected != 0: IconButton {
@@ -404,7 +467,7 @@ export component MainWindow inherits Window {
                     selected: root.selected;
                     filter <=> root.filter;
                     filter-protocol <=> root.filter-protocol;
-                    vertical-stretch: 1;
+                    vertical-stretch: 2;
                     select(id) => { root.select-record(id); }
                     filter-changed => { root.refresh-log(); }
                     clear => { root.clear-log(); }

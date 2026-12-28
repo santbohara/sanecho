@@ -39,7 +39,9 @@ pub struct Event {
 impl Record {
     fn size(&self) -> usize {
         let received = self.reply.as_ref().map_or(0, |reply| reply.received.len());
-        self.request.payload.len() + self.payload.len() + received
+        let fields = self.request.iso8583.iter().flat_map(|m| &m.fields);
+        let typed = self.request.payload.len() + fields.map(|f| f.value.len()).sum::<usize>();
+        typed + self.payload.len() + received
     }
 }
 

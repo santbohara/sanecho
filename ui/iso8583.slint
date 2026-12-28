@@ -1,0 +1,235 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Field, IconButton, Pressable, Segments, TextButton } from "controls.slint";
+
+export struct IsoField {
+    number: int,
+    name: string,
+    value: string,
+    max: int,
+    fixed: bool,
+    uses-clock: bool,
+    auto: bool,
+    card-data: bool,
+}
+
+export global Iso8583 {
+    pure callback kind-name(kind: string) -> string;
+    // Bytes in a value, or -1 if it cannot be sent.
+    pure callback value-size(value: string) -> int;
+}
+
+component AutoButton inherits Pressable {
+    in property <bool> on;
+
+    label: "Fill in from the clock when sending";
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    background: root.on || self.has-hover ? Theme.raised : transparent;
+
+    Text {
+        text: "Auto";
+        color: root.on ? Theme.ink : Theme.muted;
+        font-size: Theme.small;
+        font-weight: root.on ? 600 : 400;
+    }
+
+    Tooltip {
+        text: @markdown("\{root.label}");
+    }
+}
+
+component FieldRow inherits HorizontalLayout {
+    in property <IsoField> field;
+    in-out property <string> value;
+    in-out property <bool> auto;
+    in property <bool> hide-card-data;
+    out property <bool> has-focus: input.has-focus;
+    callback remove();
+
+    private property <int> size: Iso8583.value-size(root.value);
+    private property <bool> fits: root.field.fixed ? root.size == root.field.max
+        : root.size > 0 && root.size <= root.field.max;
+
+    public function focus-value() {
+        input.focus();
+    }
+
+    height: Theme.control;
+    spacing: 8px;
+
+    Text {
+        text: root.field.number;
+        color: Theme.muted;
+        font-size: Theme.body;
+        width: 24px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.field.name;
+        color: Theme.ink;
+        font-size: Theme.body;
+        width: 126px;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+
+        input := Field {
+            visible: !root.auto;
+            width: 100%;
+            label: root.field.name;
+            placeholder: "";
+            text <=> root.value;
+            input-type: root.field.card-data && root.hide-card-data ? InputType.password : InputType.text;
+        }
+
+        if root.auto: Text {
+            x: 12px;
+            width: parent.width - 12px;
+            text: "Set when sent";
+            color: Theme.muted;
+            font-size: Theme.body;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+    }
+
+    // Clock fields have the Auto button in this place.
+    if !root.field.uses-clock: Text {
+        text: root.size <= 0 ? (root.field.fixed ? "" : "up to ") + root.field.max
+            : root.size + "/" + root.field.max;
+        color: root.size == 0 || root.fits ? Theme.muted : Theme.failed;
+        font-size: Theme.small;
+        width: 54px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    if root.field.uses-clock: AutoButton {
+        width: 54px;
+        on: root.auto;
+        clicked => { root.auto = !root.auto; }
+    }
+
+    IconButton {
+        width: 28px;
+        label: "Remove field " + root.field.number;
+        icon: @image-url("icons/close.svg");
+        clicked => { root.remove(); }
+    }
+}
+
+export component MessageEditor inherits VerticalLayout {
+    in-out property <string> kind;
+    in property <int> length;
+    in property <[IsoField]> fields;
+    in-out property <string> new-field;
+    // The field that was added last and still has to be filled in.
+    in-out property <int> added-field;
+    in property <bool> hide-card-data;
+    callback length-selected(index: int);
+    callback add-field();
+    callback remove-field(index: int);
+
+    private property <length> row-step: Theme.control + 6px;
+
+    function reveal(index: int) {
+        if (index * root.row-step + scroll.content-y < 0) {
+            scroll.content-y = -index * root.row-step;
+        } else if ((index + 1) * root.row-step > scroll.visible-height - scroll.content-y) {
+            scroll.content-y = scroll.visible-height - (index + 1) * root.row-step;
+        }
+    }
+
+    spacing: 10px;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Field {
+            label: "Message type";
+            placeholder: "0200";
+            text <=> root.kind;
+            width: 64px;
+        }
+
+        Text {
+            text: Iso8583.kind-name(root.kind);
+            color: Theme.muted;
+            font-size: Theme.small;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: "Length";
+            color: Theme.muted;
+            font-size: Theme.small;
+            vertical-alignment: center;
+        }
+
+        Segments {
+            options: ["None", "4 digits", "2 bytes"];
+            current: root.length;
+            selected(index) => { root.length-selected(index); }
+        }
+    }
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        min-height: 60px;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, rows.preferred-height);
+
+        rows := VerticalLayout {
+            alignment: start;
+            spacing: 6px;
+            padding-right: 12px;
+
+            for field[index] in root.fields: FieldRow {
+                field: field;
+                value <=> field.value;
+                auto <=> field.auto;
+                hide-card-data: root.hide-card-data;
+                remove => { root.remove-field(index); }
+                changed has-focus => {
+                    if (self.has-focus) {
+                        root.reveal(index);
+                    }
+                }
+                init => {
+                    if (field.number == root.added-field) {
+                        root.added-field = 0;
+                        self.focus-value();
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+
+                Field {
+                    label: "Number of the field to add";
+                    placeholder: "Field number";
+                    text <=> root.new-field;
+                    input-type: number;
+                    width: 112px;
+                    accepted => { root.add-field(); }
+                }
+
+                TextButton {
+                    label: "Add field";
+                    clicked => { root.add-field(); }
+                }
+            }
+        }
+    }
+}

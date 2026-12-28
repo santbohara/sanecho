@@ -8,6 +8,12 @@
 
 Sanecho is in early development. The [plan](docs/PLAN.md) lists what is coming.
 
+> [!WARNING]
+> **Use at your own risk.** This is a personal project. I do not guarantee the
+> security or correctness of anything you send or receive with it, and I am not
+> responsible for any loss or damage. Do not rely on it to protect sensitive or
+> real card data.
+
 ## Install
 
 Download from the releases page.
@@ -29,9 +35,30 @@ Choose TCP, UDP or TLS, enter a host and port, write what to send and press
 - **ASCII** sends one byte for each character and refuses anything that is not ASCII.
 - **Text** accepts any character and sends it as UTF-8.
 - **Hex** takes bytes, such as `48 65 6C 6C 6F`.
+- **ISO 8583** takes a message type and a list of fields.
 
 In ASCII and text, write `\r`, `\n`, `\t` or `\x1F` for special characters, and
 `\\` for a backslash. Responses show them the same way.
+
+### ISO 8583
+
+<p align="center"><img src="docs/screenshots/iso8583.png" width="820" alt="A withdrawal request split into fields, and its response"></p>
+
+Messages follow ISO 8583:1987 in ASCII, with the bitmaps written as hex digits.
+A new message is an echo test. Add fields by number; Sanecho checks each value
+and works out the bitmaps and the length in front.
+
+- **Auto** fills fields 7, 11, 12, 13 and 37 from the local clock when you send.
+  Fields 11 and 37 repeat if you send twice within a second.
+- To use a message you already have, paste it as ASCII and choose **ISO 8583**.
+- The length in front of a response is recognised by itself: none, 4 digits or
+  2 bytes.
+- Card numbers, track data, PIN blocks and chip data are hidden until you choose
+  **Show card data**. Sanecho asks before saving them in a session.
+- Content written as ASCII, text or hex is always shown and saved as it is, even
+  if it contains card data.
+
+### Responses, sessions and the log
 
 Sanecho waits as long as you choose for the first response. A response is
 complete when the other side closes the connection or sends nothing for 250 ms.

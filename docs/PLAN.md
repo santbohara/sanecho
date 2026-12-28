@@ -51,12 +51,12 @@ CI measures the sizes and fails a build that exceeds them.
 **ISO 8583 messages**
 
 - Another way to write a request, beside ASCII, text and hex: a message type and a list of numbered fields, each with its name.
-- Sanecho calculates the bitmap and the length in front of the message: none, 4 ASCII digits or 2 bytes.
+- Sanecho calculates the bitmaps and the length in front of the message: none, 4 ASCII digits or 2 bytes.
 - Fields are ASCII, as in ISO 8583:1987. Each value is checked against the length and type its field allows before sending.
-- Date, time, trace number and reference fields can fill themselves in at the moment of sending, so a saved session never sends an old or repeated one.
+- Date, time, trace number and reference fields can fill themselves in from the local clock at the moment of sending.
 - A complete ASCII message can be pasted in and is split into fields.
-- Responses are split into the same named fields, with the meaning of the response code.
-- Card number, track data, PIN block and chip data are masked in the window, the log and exports until you choose to show them, and a session that contains them says so before it is saved.
+- Responses are split into the same named fields, with the meaning of the response code. How their length is written is recognised, not assumed. A damaged message is shown up to the point where it stops making sense.
+- Card number, track data, PIN block and chip data are masked in the window and in anything copied or exported until you choose to show them. They are only saved in a session after asking.
 
 **TLS**
 
@@ -110,6 +110,7 @@ CI measures the sizes and fails a build that exceeds them.
 **Data**
 
 - Sessions are kept unencrypted in a file only you can read (`0600`, in a folder with `0700`).
+- Card data in ISO 8583 fields is left out of that file unless you agree to save it. This includes the details kept for the next start.
 - Traffic stays in memory unless you export it or turn on the log file.
 - Private keys are read from the path you give and never copied or logged. The generated listener key stays in memory for that run.
 - Received data is treated as hostile: control and text-direction characters are shown as symbols, never acted on.
@@ -169,13 +170,16 @@ Tested on Ubuntu 22.04, Debian 13, AlmaLinux 8 and Fedora 45.
 
 1. **Done: foundations.** Project, CI and all four packages.
 2. **Done: sending.** TCP, UDP and TLS requests, the request and response log, sessions and the main window.
-3. **ISO 8583 messages**, with the placeholders they need.
+3. **Done: ISO 8583 messages.** Fields, clock values, decoded responses and hidden card data.
 4. **More for requests.** Repeat, load from a file, conversations over an open connection, and TLS options: CA file, client certificate, server name and ALPN.
 5. **Listen, log file and export.**
 6. **Hardening and 0.1.0.** System-call filter, fuzz tests for everything that reads outside data, security review, licence notices of the included libraries, README, release.
 
 ## Known limits
 
+- **ISO 8583:** only ASCII messages with hex bitmaps. Binary, BCD and EBCDIC fields, and private field layouts, are not supported.
+- **Clock values:** trace and reference numbers come from the time, so two requests in the same second share them.
+- **Card data:** it is recognised by field number. In ASCII, text or hex content, and in the part of a damaged message that cannot be read, it is not hidden.
 - **Old TLS:** rustls does not support TLS 1.0 or 1.1, so very old devices cannot be tested. Adding it would mean linking OpenSSL.
 - **Low ports:** Linux does not normally let a user program listen below port 1024.
 - **File access:** Sanecho can read and write what your user can, because exports can be saved anywhere.
