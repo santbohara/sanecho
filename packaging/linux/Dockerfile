@@ -15,7 +15,10 @@ COPY rust-toolchain.toml .
 RUN rustup toolchain install \
  && cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
 
-ADD --chmod=755 --checksum=sha256:ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 \
-  https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage /opt/appimage/appimagetool
-ADD --checksum=sha256:2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d \
-  https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 /opt/appimage/runtime
+RUN mkdir /opt/appimage && cd /opt/appimage \
+ && get() { for try in 1 2 3 4 5; do curl -fsSL --max-time 60 -o "$1" "$2" && return; sleep 2; done; return 1; } \
+ && get appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage \
+ && get runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
+ && echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool" | sha256sum --check \
+ && echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime" | sha256sum --check \
+ && chmod +x appimagetool

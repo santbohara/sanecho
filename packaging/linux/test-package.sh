@@ -32,7 +32,10 @@ done
 $install $display_tools >/dev/null
 Xvfb :9 -screen 0 1280x800x24 >/dev/null 2>&1 &
 export DISPLAY=:9
-sleep 2
+for _ in $(seq 60); do
+  xwininfo -root >/dev/null 2>&1 && break
+  sleep 0.5
+done
 sanecho &
 for _ in $(seq 20); do
   if xwininfo -name Sanecho >/dev/null 2>&1; then

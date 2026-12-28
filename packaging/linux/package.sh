@@ -6,7 +6,8 @@ version=$(cargo pkgid | sed 's/.*[#@]//')
 name="sanecho-$version-linux-x86_64"
 binary=target/release/sanecho
 
-cargo build --release --locked
+# The linker keeps only one copy of functions that are identical.
+cargo rustc --release --locked --bin sanecho -- -C link-arg=-Wl,--icf=all
 
 cargo deb --no-build --no-strip --output "dist/$name.deb"
 cargo generate-rpm --output "dist/$name.rpm"
