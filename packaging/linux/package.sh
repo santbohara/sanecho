@@ -9,6 +9,8 @@ binary=target/release/sanecho
 # The linker keeps only one copy of functions that are identical.
 cargo rustc --release --locked --bin sanecho -- -C link-arg=-Wl,--icf=all
 
+bash packaging/linux/licenses.sh target/THIRD-PARTY-LICENSES.txt
+
 cargo deb --no-build --no-strip --output "dist/$name.deb"
 cargo generate-rpm --output "dist/$name.rpm"
 bash packaging/linux/appimage.sh "$binary" "dist/$name.AppImage"
@@ -17,7 +19,7 @@ folder="target/sanecho-$version"
 rm -rf "$folder"
 mkdir "$folder"
 cp "$binary" packaging/linux/sanecho.desktop assets/logo.svg \
-  assets/icons/sanecho-256.png LICENSE README.md "$folder/"
+  assets/icons/sanecho-256.png LICENSE target/THIRD-PARTY-LICENSES.txt README.md "$folder/"
 tar -C target -czf "dist/$name.tar.gz" "sanecho-$version"
 
 "dist/$name.AppImage" --appimage-extract-and-run --version

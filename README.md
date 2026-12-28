@@ -2,7 +2,7 @@
 
 <h1 align="center">Sanecho</h1>
 
-<p align="center">Send, receive and log TCP, UDP and TLS traffic on Linux.</p>
+<p align="center">Send TCP, UDP and TLS requests on Linux, and log the responses.</p>
 
 <p align="center"><img src="docs/screenshots/light.png" width="820" alt="A saved session, its response and the log"></p>
 
@@ -129,3 +129,8 @@ a section for it to `CHANGELOG.md`, commit, then push a matching tag such as
 See [LICENSE](LICENSE). The interface is made with [Slint](https://slint.dev).
 The fixed-width font is Source Code Pro, under the
 [SIL Open Font License](assets/fonts/SourceCodePro-LICENSE.txt).
+
+Every package has the licences of the software it includes, in
+`THIRD-PARTY-LICENSES.txt`. The `.deb` installs it in `/usr/share/doc/sanecho`
+and the `.rpm` in `/usr/share/licenses/sanecho`. To take it out of the AppImage,
+run it with `--appimage-extract` and look in `squashfs-root/usr/share/doc/sanecho`.

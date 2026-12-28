@@ -2,9 +2,9 @@
 Type=Application
 Name=Sanecho
 GenericName=Network Tester
-Comment=Send, receive and log TCP, UDP and TLS traffic
+Comment=Send TCP, UDP and TLS requests and log the responses
 Exec=sanecho
 Icon=sanecho
 Terminal=false
 Categories=Network;Development;
-Keywords=TCP;UDP;TLS;socket;packet;server;client;
+Keywords=TCP;UDP;TLS;socket;packet;client;
